@@ -27,11 +27,7 @@ const SOURCES = [
   ["jooble", "Jooble"],
   ["wwr", "We Work Remotely"],
   ["remoteok", "Remote OK"],
-  ["jobicy", "Jobicy"],
-  ["mojposao", "MojPosao"],
-  ["bumeran", "Bumeran"],
-  ["jobar", "Jobar"],
-  ["poslovinfo", "PosloviInfo"]
+  ["jobicy", "Jobicy"]
 ];
 
 const THEME_COLORS = {

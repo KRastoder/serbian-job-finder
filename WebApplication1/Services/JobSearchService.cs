@@ -16,7 +16,7 @@ public sealed class JobSearchService
     private const int LocalResponseJobs = 85;
 
     private static readonly HashSet<string> LocalSourceIds =
-        new(StringComparer.Ordinal) { "infostud", "helloworld", "joberty", "linkedin", "mojposao", "bumeran", "jobar", "poslovinfo" };
+        new(StringComparer.Ordinal) { "infostud", "helloworld", "joberty", "linkedin" };
 
     // A snapshot is "fresh" for two minutes. After that it is still served
     // instantly while a background refresh checks the boards again. The client
@@ -35,10 +35,6 @@ public sealed class JobSearchService
     private readonly WeWorkRemotelySource _weWorkRemotely;
     private readonly RemoteOkSource _remoteOk;
     private readonly JobicySource _jobicy;
-    private readonly MojPosaoSource _mojPosao;
-    private readonly BumeranSource _bumeran;
-    private readonly JobarSource _jobar;
-    private readonly PosloviInfoSource _posloviInfo;
     private readonly IMemoryCache _cache;
     private readonly ILogger<JobSearchService> _logger;
     private readonly ConcurrentDictionary<string, Lazy<Task<SearchSnapshot>>> _refreshes = new();
@@ -52,10 +48,6 @@ public sealed class JobSearchService
         WeWorkRemotelySource weWorkRemotely,
         RemoteOkSource remoteOk,
         JobicySource jobicy,
-        MojPosaoSource mojPosao,
-        BumeranSource bumeran,
-        JobarSource jobar,
-        PosloviInfoSource posloviInfo,
         IMemoryCache cache,
         ILogger<JobSearchService> logger)
     {
@@ -67,10 +59,6 @@ public sealed class JobSearchService
         _weWorkRemotely = weWorkRemotely;
         _remoteOk = remoteOk;
         _jobicy = jobicy;
-        _mojPosao = mojPosao;
-        _bumeran = bumeran;
-        _jobar = jobar;
-        _posloviInfo = posloviInfo;
         _cache = cache;
         _logger = logger;
     }
@@ -236,30 +224,6 @@ public sealed class JobSearchService
             () => _jobicy.FetchAsync(role, cancellationToken),
             cancellationToken);
 
-        var mojPosaoTask = SafeFetchAsync(
-            "mojposao",
-            "MojPosao",
-            () => _mojPosao.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var bumeranTask = SafeFetchAsync(
-            "bumeran",
-            "Bumeran",
-            () => _bumeran.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var jobarTask = SafeFetchAsync(
-            "jobar",
-            "Jobar",
-            () => _jobar.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var posloviInfoTask = SafeFetchAsync(
-            "poslovinfo",
-            "PosloviInfo",
-            () => _posloviInfo.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
         var results = await Task.WhenAll(
             helloWorldTask,
             infostudTask,
@@ -268,11 +232,7 @@ public sealed class JobSearchService
             joobleTask,
             weWorkRemotelyTask,
             remoteOkTask,
-            jobicyTask,
-            mojPosaoTask,
-            bumeranTask,
-            jobarTask,
-            posloviInfoTask);
+            jobicyTask);
 
         var sourceResults = new (string Id, string Label, SourceFetchResult Result)[]
         {
@@ -283,11 +243,7 @@ public sealed class JobSearchService
             ("jooble", "Jooble", results[4]),
             ("wwr", "We Work Remotely", results[5]),
             ("remoteok", "Remote OK", results[6]),
-            ("jobicy", "Jobicy", results[7]),
-            ("mojposao", "MojPosao", results[8]),
-            ("bumeran", "Bumeran", results[9]),
-            ("jobar", "Jobar", results[10]),
-            ("poslovinfo", "PosloviInfo", results[11])
+            ("jobicy", "Jobicy", results[7])
         };
 
         var cutoff = DateTimeOffset.UtcNow.AddDays(-MaxAgeDays);
@@ -324,7 +280,7 @@ public sealed class JobSearchService
         var snapshot = new SearchSnapshot(jobs, sources, now);
 
         _logger.LogInformation(
-            "Search {Role}: {Count} jobs cached in {Elapsed} ms (HelloWorld {HelloWorld}, Infostud {Infostud}, Joberty {Joberty}, LinkedIn {LinkedIn}, Jooble {Jooble}, WWR {Wwr}, RemoteOK {RemoteOk}, Jobicy {Jobicy}, MojPosao {MojPosao}, Bumeran {Bumeran}, Jobar {Jobar}, PosloviInfo {PosloviInfo})",
+            "Search {Role}: {Count} jobs cached in {Elapsed} ms (HelloWorld {HelloWorld}, Infostud {Infostud}, Joberty {Joberty}, LinkedIn {LinkedIn}, Jooble {Jooble}, WWR {Wwr}, RemoteOK {RemoteOk}, Jobicy {Jobicy})",
             role.Id,
             jobs.Count,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
@@ -335,11 +291,7 @@ public sealed class JobSearchService
             results[4].Jobs.Count,
             results[5].Jobs.Count,
             results[6].Jobs.Count,
-            results[7].Jobs.Count,
-            results[8].Jobs.Count,
-            results[9].Jobs.Count,
-            results[10].Jobs.Count,
-            results[11].Jobs.Count);
+            results[7].Jobs.Count);
 
         return snapshot;
     }
@@ -495,14 +447,10 @@ public sealed class JobSearchService
 
     private static int SourcePriority(JobPosting job) => job.SourceId switch
     {
-        "infostud" => 12,
-        "helloworld" => 11,
-        "joberty" => 10,
-        "linkedin" => 9,
-        "mojposao" => 8,
-        "bumeran" => 7,
-        "jobar" => 6,
-        "poslovinfo" => 5,
+        "infostud" => 8,
+        "helloworld" => 7,
+        "joberty" => 6,
+        "linkedin" => 5,
         "jooble" => 4,
         "wwr" => 3,
         "remoteok" => 2,

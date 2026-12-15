@@ -36,10 +36,6 @@
   --src-wwr: #6b5be6;
   --src-remoteok: #2e9e57;
   --src-jobicy: #1595a3;
-  --src-mojposao: #00a3e0;
-  --src-bumeran: #e86c00;
-  --src-jobar: #28a745;
-  --src-poslovinfo: #6f42c1;
 }
 
 [data-theme="dark"] {
@@ -70,10 +66,6 @@
   --src-wwr: #9b8cff;
   --src-remoteok: #5bc27c;
   --src-jobicy: #45c2cf;
-  --src-mojposao: #4dbfff;
-  --src-bumeran: #ff9f40;
-  --src-jobar: #5ce176;
-  --src-poslovinfo: #bf94ff;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -252,10 +244,6 @@ svg { display: block; }
 .source-chip[data-source="wwr"] .source-chip-dot { background: var(--src-wwr); }
 .source-chip[data-source="remoteok"] .source-chip-dot { background: var(--src-remoteok); }
 .source-chip[data-source="jobicy"] .source-chip-dot { background: var(--src-jobicy); }
-.source-chip[data-source="mojposao"] .source-chip-dot { background: var(--src-mojposao); }
-.source-chip[data-source="bumeran"] .source-chip-dot { background: var(--src-bumeran); }
-.source-chip[data-source="jobar"] .source-chip-dot { background: var(--src-jobar); }
-.source-chip[data-source="poslovinfo"] .source-chip-dot { background: var(--src-poslovinfo); }
 .source-chip.is-off { color: var(--ink-tertiary); }
 .source-chip.is-off .source-chip-dot { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .source-chip.is-off .source-chip-count { color: var(--ink-tertiary); }
@@ -313,10 +301,6 @@ svg { display: block; }
 .source-badge[data-source="wwr"] .source-badge-dot { background: var(--src-wwr); }
 .source-badge[data-source="remoteok"] .source-badge-dot { background: var(--src-remoteok); }
 .source-badge[data-source="jobicy"] .source-badge-dot { background: var(--src-jobicy); }
-.source-badge[data-source="mojposao"] .source-badge-dot { background: var(--src-mojposao); }
-.source-badge[data-source="bumeran"] .source-badge-dot { background: var(--src-bumeran); }
-.source-badge[data-source="jobar"] .source-badge-dot { background: var(--src-jobar); }
-.source-badge[data-source="poslovinfo"] .source-badge-dot { background: var(--src-poslovinfo); }
 .job-salary { color: var(--ink); font-size: 12px; font-weight: 600; }
 .job-deadline { color: var(--ink-tertiary); font-size: 11px; white-space: nowrap; }
 .job-apply { display: inline-flex; height: 36px; align-items: center; gap: 8px; padding: 0 16px; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13px; font-weight: 500; white-space: nowrap; transition: all var(--transition); }
