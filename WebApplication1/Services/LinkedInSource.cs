@@ -33,6 +33,7 @@ public sealed class LinkedInSource
     ];
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan CooldownTtl = TimeSpan.FromMinutes(10);
     private static readonly SemaphoreSlim Gate = new(1);
 
     private readonly IHttpClientFactory _httpClientFactory;
@@ -70,17 +71,29 @@ public sealed class LinkedInSource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "LinkedIn fetch failed");
-            return SourceFetchResult.Empty(error: "LinkedIn could not be reached right now.");
+            var message = exception is InvalidOperationException
+                ? "LinkedIn is rate-limiting requests. It will retry in a few minutes."
+                : "LinkedIn could not be reached right now.";
+            return SourceFetchResult.Empty(error: message);
         }
     }
 
     private async Task<List<LinkedInJob>> GetAllJobsAsync(CancellationToken cancellationToken)
     {
         const string cacheKey = "linkedin:jobs:v1";
+        const string cooldownKey = "linkedin:cooldown:v1";
 
         if (_cache.TryGetValue(cacheKey, out List<LinkedInJob>? cached) && cached is not null)
         {
             return cached;
+        }
+
+        // When LinkedIn blocks the guest endpoint, stop asking for every role.
+        // A short cooldown avoids turning one rate limit into dozens of calls.
+        if (_cache.TryGetValue(cooldownKey, out DateTimeOffset retryAt)
+            && retryAt > DateTimeOffset.UtcNow)
+        {
+            throw new InvalidOperationException("LinkedIn is in a rate-limit cooldown.");
         }
 
         await Gate.WaitAsync(cancellationToken);
@@ -114,6 +127,7 @@ public sealed class LinkedInSource
 
             if (loaded == 0)
             {
+                _cache.Set(cooldownKey, DateTimeOffset.UtcNow.Add(CooldownTtl), CooldownTtl);
                 throw new InvalidOperationException("LinkedIn returned no guest job cards.");
             }
 

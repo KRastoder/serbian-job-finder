@@ -57,7 +57,7 @@ Without a key the site still works with seven live sources; the Jooble chip show
 | [HelloWorld.rs](https://www.helloworld.rs) | Public IT category pages, newest first, plus the `JobPosting` JSON-LD on each listing | The posted date comes from `datePosted`; the deadline from `validThrough`. |
 | [Infostud](https://poslovi.infostud.com) | Public IT category pages (`categories=5`), reading the Next.js payload | Posted date comes from `onlineViewDate`; salary, tags and work mode are included. Shares listings with HelloWorld, so duplicates are merged. |
 | [Joberty](https://www.joberty.com/sr/IT-jobs) | Public job API (`backend.joberty.com/api/v1/jobs`) | IT-only Serbian community. The API exposes an application deadline, so the posted date is estimated from Joberty's 30-day listing window. Regional listings without a Serbian city are skipped. |
-| [LinkedIn](https://www.linkedin.com/jobs/search/?location=Serbia) | Public, logged-out guest job cards for Serbia using five broad queries | Posted dates, companies and Serbian locations are read from the cards. Requests are sequential, spaced out, cached for 30 minutes and filtered to Serbia-friendly or remote locations. |
+| [LinkedIn](https://www.linkedin.com/jobs/search/?location=Serbia) | Public, logged-out guest job cards for Serbia using five broad queries | Posted dates, companies and Serbian locations are read from the cards. Requests are sequential, spaced out, cached for 30 minutes and filtered to Serbia-friendly or remote locations. If the guest endpoint starts rate-limiting, it backs off for ten minutes instead of retrying for every role. |
 | [Jooble](https://jooble.org) | Official API (`POST https://jooble.org/api/{key}`) | Requires a free key. Never scraped. |
 | [We Work Remotely](https://weworkremotely.com) | Seven public category RSS feeds | Curated remote tech roles. Listings older than a year are dropped. |
 | [Remote OK](https://remoteok.com) | Public JSON API (`https://remoteok.com/api`) | Remote-only. Data used with attribution and a link back, as its API terms require. |
@@ -154,7 +154,7 @@ Query parameters:
 
 Invalid level values are ignored. Unknown `days` values fall back to 30. Use `refresh=true` (not `refresh=1`) — the boolean binder rejects `1`.
 
-The response includes `jobs`, per-source `sources`, `fetchedAt`, `cached` and `refreshing`. Responses are capped at 120 jobs after filtering: up to 85 local Serbian roles, then remote roles, each group newest first. When `cached` is true with `refreshing` true, the payload is the previous result while a background refresh is running. Source failures are reported per source instead of failing the whole search.
+The response includes `jobs`, per-source `sources`, `fetchedAt`, `cached` and `refreshing`. Responses are capped at 120 jobs after filtering: up to 85 local Serbian roles (roles based in Serbian cities first, then HelloWorld's "Inostranstvo" fallback), then remote roles, each group newest first. When `cached` is true with `refreshing` true, the payload is the previous result while a background refresh is running. Source failures are reported per source instead of failing the whole search.
 
 Each job includes `seniority` (`intern`, `junior`, `medior` or `senior`), `postedAt`, `validThrough`, `sourceId`, `sourceLabel` and the original `url`.
 

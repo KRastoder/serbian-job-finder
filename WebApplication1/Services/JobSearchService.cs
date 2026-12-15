@@ -215,7 +215,7 @@ public sealed class JobSearchService
                 .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
                 .ThenByDescending(SourcePriority)
                 .First())
-            .OrderByDescending(job => IsLocalSource(job.SourceId))
+            .OrderByDescending(LocalRelevance)
             .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
             .ThenByDescending(job => job.ValidThrough ?? DateTimeOffset.MinValue)
             .Take(MaxSnapshotJobs)
@@ -269,7 +269,8 @@ public sealed class JobSearchService
         // there are only a handful of local matches.
         var local = filtered
             .Where(job => IsLocalSource(job.SourceId))
-            .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+            .OrderByDescending(LocalRelevance)
+            .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
             .Take(LocalResponseJobs)
             .ToList();
 
@@ -346,6 +347,20 @@ public sealed class JobSearchService
 
     private static bool IsLocalSource(string sourceId) =>
         LocalSourceIds.Contains(sourceId);
+
+    private static int LocalRelevance(JobPosting job)
+    {
+        if (!IsLocalSource(job.SourceId))
+        {
+            return 0;
+        }
+
+        // HelloWorld lists roles abroad under "Inostranstvo". Keep them as a
+        // fallback, but let jobs based in Serbian cities lead the page.
+        return job.Location?.Contains("inostranstvo", StringComparison.OrdinalIgnoreCase) == true
+            ? 1
+            : 2;
+    }
 
     private static int SourcePriority(JobPosting job) => job.SourceId switch
     {
