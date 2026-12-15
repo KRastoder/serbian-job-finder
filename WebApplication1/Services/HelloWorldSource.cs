@@ -63,7 +63,7 @@ public sealed class HelloWorldSource
 
             if (allCards.Count == 0)
             {
-                return SourceFetchResult.Empty(error: "HelloWorld returned no readable listings.");
+                return SourceFetchResult.Empty(error: "HelloWorld nije vratio čitljive oglase.");
             }
 
             var selected = allCards
@@ -112,7 +112,7 @@ public sealed class HelloWorldSource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "HelloWorld fetch failed");
-            return SourceFetchResult.Empty(error: "HelloWorld could not be reached right now.");
+            return SourceFetchResult.Empty(error: "HelloWorld trenutno nije dostupan.");
         }
     }
 
@@ -250,7 +250,7 @@ public sealed class HelloWorldSource
             cards.Add(new Card(
                 numericId,
                 title,
-                string.IsNullOrWhiteSpace(company) ? "Company not listed" : company,
+                string.IsNullOrWhiteSpace(company) ? JobDedupe.UnlistedCompany : company,
                 location,
                 workMode,
                 fullUri.GetLeftPart(UriPartial.Path),
@@ -426,12 +426,7 @@ public sealed class HelloWorldSource
             return null;
         }
 
-        var normalized = value.ToLowerInvariant()
-            .Replace('č', 'c')
-            .Replace('ć', 'c')
-            .Replace('š', 's')
-            .Replace('ž', 'z')
-            .Replace('đ', 'd');
+        var normalized = SerbianText.Fold(value);
 
         if (normalized.Contains("kuce") || normalized.Contains("remote") || normalized.Contains("daljinski"))
         {

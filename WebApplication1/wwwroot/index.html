@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>posao. — IT poslovi u Srbiji</title>
-  <meta name="description" content="Najbrži način da pronađeš IT posao u Srbiji. Pretražuje 8 sajtova (Infostud, HelloWorld, Joberty, LinkedIn + Jooble, We Work Remotely, Remote OK, Jobicy) na jednom mestu. Filtriraj po ulozi, nivou i svežini. Uvek direktan link na originalni oglas." />
+  <meta name="description" content="Najbrži način da pronađeš IT posao u Srbiji. Pretražuje 8 sajtova (Infostud, HelloWorld, Joberty, LinkedIn + Jooble, We Work Remotely, Remote OK, Jobicy) na jednom mestu. Filtriraj po ulozi, lokaciji, načinu rada, nivou i svežini. Uvek direktan link na originalni oglas." />
   <meta name="theme-color" content="#ffffff" id="theme-color" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <script>
@@ -37,10 +37,10 @@
           </a>
           <div class="top-actions">
             <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Prebaci na tamni režim" title="Prebaci na tamni režim">
-              <svg class="icon icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+              <svg class="icon icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                 <path d="M20.5 14.2A8.8 8.8 0 0 1 9.8 3.5a8.8 8.8 0 1 0 10.7 10.7Z" fill="currentColor" />
               </svg>
-              <svg class="icon icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <svg class="icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="4.1" />
                 <path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5 17 7M7 17l-1.5 1.5" />
               </svg>
@@ -50,7 +50,7 @@
 
         <p class="rail-eyebrow">IT poslovi · Srbija + remote</p>
         <h1 class="rail-title">Pronađi svoj <em>sledeći</em> posao.</h1>
-        <p class="rail-lede">Svi srpski IT sajtovi na jednom mestu. Filtriraj po ulozi, nivou i svežini. Otvori originalni oglas jednim klikom.</p>
+        <p class="rail-lede">Svi srpski IT sajtovi na jednom mestu. Filtriraj po ulozi, lokaciji, načinu rada, nivou i svežini. Otvori originalni oglas jednim klikom.</p>
       </div>
 
       <form id="search-form" class="finder-form">
@@ -58,17 +58,17 @@
           <label for="role" class="field-label">Tražim ulogu</label>
           <div class="select-wrap">
             <select id="role" name="role" autocomplete="off">
-              <option value="all">All IT jobs</option>
-              <option value="full-stack">Full Stack Developer</option>
-              <option value="frontend">Frontend Developer</option>
-              <option value="backend">Backend Developer</option>
-              <option value="mobile">Mobile Developer</option>
+              <option value="all">Svi IT poslovi</option>
+              <option value="full-stack">Full Stack programer</option>
+              <option value="frontend">Frontend programer</option>
+              <option value="backend">Backend programer</option>
+              <option value="mobile">Mobile programer</option>
               <option value="devops">DevOps / SRE</option>
-              <option value="qa">QA / Testing</option>
-              <option value="data">Data / AI / ML</option>
-              <option value="security">Security</option>
-              <option value="design">UX / UI Design</option>
-              <option value="product">Product / Project Management</option>
+              <option value="qa">QA / testiranje</option>
+              <option value="data">Podaci / AI / ML</option>
+              <option value="security">Bezbednost</option>
+              <option value="design">UX / UI dizajn</option>
+              <option value="product">Proizvod / projektni menadžment</option>
             </select>
             <span class="select-arrow" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
@@ -78,12 +78,51 @@
           </div>
         </div>
 
+        <div class="field-row">
+          <div class="field">
+            <label for="location" class="field-label">Lokacija</label>
+            <div class="select-wrap">
+              <select id="location" name="location" autocomplete="off">
+                <option value="sve">Sve lokacije</option>
+                <option value="beograd">Beograd</option>
+                <option value="novi-sad">Novi Sad</option>
+                <option value="nis">Niš</option>
+                <option value="kragujevac">Kragujevac</option>
+                <option value="remote">Remote</option>
+                <option value="inostranstvo">Inostranstvo</option>
+              </select>
+              <span class="select-arrow" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                  <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="work" class="field-label">Način rada</label>
+            <div class="select-wrap">
+              <select id="work" name="work" autocomplete="off">
+                <option value="sve">Svi načini</option>
+                <option value="remote">Remote</option>
+                <option value="hybrid">Hibrid</option>
+                <option value="onsite">Na lokaciji</option>
+              </select>
+              <span class="select-arrow" aria-hidden="true">
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                  <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </span>
+            </div>
+          </div>
+        </div>
+
         <div class="field">
-          <span class="field-label" id="level-label">Level</span>
+          <span class="field-label" id="level-label">Nivo</span>
           <div class="pill-group" id="level-filters" role="group" aria-labelledby="level-label">
             <label class="check-pill">
               <input type="checkbox" name="level" value="intern" checked />
-              <span>Intern</span>
+              <span>Praksa</span>
             </label>
             <label class="check-pill">
               <input type="checkbox" name="level" value="junior" checked />
@@ -101,18 +140,18 @@
         </div>
 
         <div class="field">
-          <span class="field-label" id="days-label">Posted within</span>
+          <span class="field-label" id="days-label">Objavljeno</span>
           <div class="segmented" id="days-filters" role="radiogroup" aria-labelledby="days-label">
             <label><input type="radio" name="days" value="1" /><span>24h</span></label>
-            <label><input type="radio" name="days" value="7" /><span>Week</span></label>
-            <label><input type="radio" name="days" value="14" /><span>2 weeks</span></label>
-            <label><input type="radio" name="days" value="30" checked /><span>Month</span></label>
-            <label><input type="radio" name="days" value="365" /><span>Year</span></label>
+            <label><input type="radio" name="days" value="7" /><span>Nedelja</span></label>
+            <label><input type="radio" name="days" value="14" /><span>2 ned.</span></label>
+            <label><input type="radio" name="days" value="30" checked /><span>Mesec</span></label>
+            <label><input type="radio" name="days" value="365" /><span>Godina</span></label>
           </div>
         </div>
 
         <button type="submit" id="search-button" class="search-button">
-          <span class="search-button-label">Find me a job!</span>
+          <span class="search-button-label">Nađi posao</span>
           <span class="search-button-icon" aria-hidden="true">
             <svg class="arrow-icon" viewBox="0 0 18 18" width="17" height="17" fill="none">
               <path d="M3.5 9h11M10 4.5 14.5 9 10 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
@@ -125,9 +164,9 @@
       <div class="finder-foot">
         <p class="state-line">
           <span class="state-dot" aria-hidden="true"></span>
-          <span id="search-state">Ready when you are</span>
+          <span id="search-state">Spremno za pretragu</span>
         </p>
-        <p class="finder-note">Auto-checks every minute</p>
+        <p class="finder-note">Automatski svakog minuta</p>
       </div>
 
       <div class="search-progress" id="progress" aria-hidden="true"><span></span></div>
@@ -139,25 +178,25 @@
           <div class="results-head" id="results-head" hidden>
             <div class="results-row">
               <div class="results-heading">
-                <p class="results-kicker" id="results-kicker">Fresh roles</p>
-                <h2 id="results-heading" class="results-title">All IT jobs</h2>
+                <p class="results-kicker" id="results-kicker">Sveže pozicije</p>
+                <h2 id="results-heading" class="results-title">Svi IT poslovi</h2>
                 <p class="results-sub" id="results-sub"></p>
               </div>
               <div class="results-side">
-                <button type="button" id="update-button" class="update-button" title="Fetch the newest listings" disabled>
+                <button type="button" id="update-button" class="update-button" title="Preuzmi najnovije oglase" disabled>
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M20 11a8 8 0 0 0-14.6-3.7L4 9" />
                     <path d="M4 4.5V9h4.5" />
                     <path d="M4 13a8 8 0 0 0 14.6 3.7L20 15" />
                     <path d="M20 19.5V15h-4.5" />
                   </svg>
-                  <span class="update-button-label">Update</span>
+                  <span class="update-button-label">Osveži</span>
                 </button>
-                <p class="sync-line"><span class="sync-dot" aria-hidden="true"></span><span id="freshness">Preparing the boards…</span></p>
+                <p class="sync-line"><span class="sync-dot" aria-hidden="true"></span><span id="freshness">Pripremam sajtove…</span></p>
               </div>
             </div>
 
-            <div class="source-chips" id="source-chips" aria-label="Job sources"></div>
+            <div class="source-chips" id="source-chips" aria-label="Izvori poslova"></div>
           </div>
 
           <p class="source-note" id="source-note" hidden></p>
@@ -169,11 +208,11 @@
       <footer class="footer">
         <div class="footer-top">
           <p class="footer-mark">posao<span>.</span></p>
-          <p class="footer-copy">Local Serbian boards first. Global feeds filtered to roles you can do from here.<br />Every listing links to the original posting.</p>
+          <p class="footer-copy">Prvo domaći srpski sajtovi. Globalni sajtovi filtrirani na pozicije koje možeš da radiš odavde.<br />Svaki oglas vodi ka originalnom konkursu.</p>
         </div>
         <div class="footer-bottom">
-          <p class="footer-links">Sources: <a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://www.joberty.com/sr/IT-jobs" target="_blank" rel="noopener">Joberty</a>, <a href="https://www.linkedin.com/jobs/search/?location=Serbia" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> and <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a>.</p>
-          <p class="footer-fine">Public pages and APIs, lightly cached. Remote OK data used with attribution. No account, no database.</p>
+          <p class="footer-links">Izvori: <a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://www.joberty.com/sr/IT-jobs" target="_blank" rel="noopener">Joberty</a>, <a href="https://www.linkedin.com/jobs/search/?location=Serbia" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> i <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a>.</p>
+          <p class="footer-fine">Javne stranice i API-ji, lagano keširani. Remote OK podaci korišćeni uz atribuciju. Bez naloga, bez baze.</p>
         </div>
       </footer>
     </div>
@@ -183,7 +222,7 @@
   <div class="sr-only" id="sr-status" aria-live="polite"></div>
 
   <noscript>
-    <p class="noscript">This job finder needs JavaScript to fetch and display live listings.</p>
+    <p class="noscript">Ovaj pretraživač poslova koristi JavaScript za prikaz oglasa uživo.</p>
   </noscript>
 
   <template id="job-template">
@@ -196,7 +235,7 @@
             <p class="job-company"><strong></strong><span class="job-location"></span></p>
           </div>
           <div class="job-aside">
-            <span class="new-badge">New</span>
+            <span class="new-badge">Novo</span>
             <span class="level-badge"></span>
             <time class="job-posted"></time>
           </div>
@@ -208,7 +247,7 @@
             <span class="job-salary" hidden></span>
             <span class="job-deadline" hidden></span>
           </div>
-          <a class="job-apply" target="_blank" rel="noopener"><span>Apply</span><span class="apply-arrow" aria-hidden="true">↗</span></a>
+          <a class="job-apply" target="_blank" rel="noopener"><span>Otvori oglas</span><span class="apply-arrow" aria-hidden="true">↗</span></a>
         </div>
       </div>
     </article>

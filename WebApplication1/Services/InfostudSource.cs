@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Caching.Memory;
+using SerbianJobFinder.Formatting;
 using SerbianJobFinder.Models;
 using SerbianJobFinder.Roles;
 
@@ -21,6 +22,10 @@ public sealed partial class InfostudSource
     private const int MaxPages = 5;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
     private static readonly SemaphoreSlim Gate = new(3);
+    private static readonly HashSet<string> RemoteOnlyLocations = new(StringComparer.Ordinal)
+    {
+        "rad od kuce", "remote", "na daljinu", "udaljeno", "work from home", "wfh"
+    };
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
@@ -55,7 +60,7 @@ public sealed partial class InfostudSource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Infostud fetch failed");
-            return SourceFetchResult.Empty(error: "Infostud could not be reached right now.");
+            return SourceFetchResult.Empty(error: "Infostud trenutno nije dostupan.");
         }
     }
 
@@ -175,7 +180,7 @@ public sealed partial class InfostudSource
                 parsed.Add(new InfostudJob(
                     GetInt(element, "id"),
                     title,
-                    company.Length > 0 ? company : "Company not listed",
+                    company.Length > 0 ? company : JobDedupe.UnlistedCompany,
                     location.Length > 0 ? location : null,
                     absoluteUrl,
                     ParseDate(GetString(element, "onlineViewDate"), endOfDay: false),
@@ -211,21 +216,34 @@ public sealed partial class InfostudSource
 
     private static JobPosting Map(InfostudJob job)
     {
-        var workMode = job.WorkFromHome ? "Remote" : job.Hybrid ? "Hybrid" : null;
+        var workMode = job.WorkFromHome
+            ? "Remote"
+            : job.Hybrid
+                ? "Hybrid"
+                : WorkModeCatalog.DetectFromText(job.Location);
+
+        var location = StripWorkMode(job.Location);
+
+        // "Rad od kuće" is a work mode, not a city; once it is stored as
+        // WorkMode = Remote, showing it again as the location is redundant.
+        if (location is not null && RemoteOnlyLocations.Contains(SerbianText.Normalize(location)))
+        {
+            location = null;
+        }
 
         return new JobPosting
         {
             Id = $"infostud:{job.Id}",
             Title = job.Title,
             Company = job.Company,
-            Location = StripWorkMode(job.Location),
+            Location = location,
             WorkMode = workMode,
             Url = job.Url,
             SourceId = "infostud",
             SourceLabel = "Infostud",
             PostedAt = job.PostedAt,
             ValidThrough = job.ValidThrough,
-            Salary = job.Salary,
+            Salary = SalaryFormatter.NormalizeOrRaw(job.Salary),
             Tags = job.Tags,
             Seniority = SeniorityClassifier.Detect(job.Title)
         };

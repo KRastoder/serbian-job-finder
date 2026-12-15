@@ -1,5 +1,3 @@
-using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace SerbianJobFinder.Roles;
@@ -11,10 +9,6 @@ public sealed record JobRole(
     string[] HelloWorldCategories,
     string JoobleQuery)
 {
-    private static readonly Regex Separators = new(@"[\s\-_/]+", RegexOptions.Compiled);
-    private static readonly Regex Junk = new(@"[^a-z0-9#+.\s]", RegexOptions.Compiled);
-    private static readonly Regex ExtraWhitespace = new(@"\s+", RegexOptions.Compiled);
-
     public bool Matches(string? text)
     {
         if (Keywords.Length == 0)
@@ -27,11 +21,11 @@ public sealed record JobRole(
             return false;
         }
 
-        var normalized = Normalize(text);
+        var normalized = SerbianText.Normalize(text);
 
         foreach (var keyword in Keywords)
         {
-            var normalizedKeyword = Normalize(keyword);
+            var normalizedKeyword = SerbianText.Normalize(keyword);
 
             if (normalizedKeyword.Length == 0)
             {
@@ -63,24 +57,6 @@ public sealed record JobRole(
 
         return false;
     }
-
-    private static string Normalize(string value)
-    {
-        var decomposed = value.ToLowerInvariant().Normalize(NormalizationForm.FormD);
-        var builder = new StringBuilder(decomposed.Length);
-
-        foreach (var character in decomposed)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
-            {
-                builder.Append(character);
-            }
-        }
-
-        var separated = Separators.Replace(builder.ToString(), " ");
-        var cleaned = Junk.Replace(separated, " ");
-        return ExtraWhitespace.Replace(cleaned, " ").Trim();
-    }
 }
 
 public static class RoleCatalog
@@ -89,78 +65,120 @@ public static class RoleCatalog
     [
         new(
             "all",
-            "All IT jobs",
+            "Svi IT poslovi",
             [],
             ["programiranje", "aiml", "sistemska-administracija", "kategorija-qa", "ux-dizajn"],
             "IT"),
 
         new(
             "full-stack",
-            "Full Stack Developer",
-            ["full stack", "fullstack"],
+            "Full Stack programer",
+            ["full stack", "fullstack", "full-stack", "mean stack", "mern"],
             ["programiranje", "javascript"],
             "full stack developer"),
 
         new(
             "frontend",
-            "Frontend Developer",
-            ["frontend", "front end", "react", "angular", "vue", "javascript", "typescript", "next.js"],
+            "Frontend programer",
+            [
+                "frontend", "front end", "react", "angular", "vue", "javascript", "typescript",
+                "next.js", "web programer", "web developer"
+            ],
             ["programiranje", "javascript", "typescript", "css"],
             "frontend developer"),
 
         new(
             "backend",
-            "Backend Developer",
-            ["backend", "back end", "java", "c#", ".net", "python", "node", "golang", "php", "ruby", "rust", "scala", "elixir", "kotlin", "django", "spring"],
+            "Backend programer",
+            [
+                "backend", "back end", "bekend", "bek end", "java", "c#", ".net", "python", "node",
+                "golang", "php", "ruby", "rust", "scala", "elixir", "kotlin", "django", "spring",
+                "server side", "server strana", "serverska strana", "baza podataka", "baze podataka"
+            ],
             ["programiranje", "java", "python", "dotnet"],
             "backend developer"),
 
         new(
             "mobile",
-            "Mobile Developer",
-            ["mobile developer", "mobile engineer", "mobile app", "android", "ios", "flutter", "react native", "swift", "kotlin"],
+            "Mobile programer",
+            [
+                "mobile developer", "mobile engineer", "mobile app", "android", "ios", "flutter",
+                "react native", "swift", "kotlin", "mobilni programer", "mobilni developer",
+                "mobilni inzenjer", "mobilne aplikacije", "mobilna aplikacija", "mobilna igra"
+            ],
             ["programiranje", "ios", "android", "react-native"],
             "mobile developer"),
 
         new(
             "devops",
             "DevOps / SRE",
-            ["devops", "sre", "site reliability", "platform engineer", "cloud", "infrastructure", "sysadmin", "system administrator", "system engineer", "kubernetes", "aws", "azure"],
+            [
+                "devops", "sre", "site reliability", "platform engineer", "cloud", "infrastructure",
+                "sysadmin", "system administrator", "system engineer", "kubernetes", "aws", "azure",
+                "sistem administrator", "sistemski administrator", "sistemski inzenjer",
+                "infrastruktura", "oblak", "mrezni administrator", "mrezni inzenjer"
+            ],
             ["sistemska-administracija", "programiranje", "devops", "kubernetes"],
             "devops engineer"),
 
         new(
             "qa",
-            "QA / Testing",
-            ["qa", "test", "tester", "testing", "quality assurance", "automation engineer", "sdet"],
+            "QA / testiranje",
+            [
+                "qa", "test", "tester", "testing", "quality assurance", "automation engineer", "sdet",
+                "testiranj", "test inzenjer", "test automatizacija", "kontrola kvaliteta",
+                "osiguranje kvaliteta", "rucno testiranje"
+            ],
             ["kategorija-qa", "programiranje"],
             "qa engineer"),
 
         new(
             "data",
-            "Data / AI / ML",
-            ["data", "machine learning", "ml engineer", "mlops", "ai engineer", "ai developer", "ai researcher", "artificial intelligence", "analytics", "scientist", "llm", "nlp", "computer vision", "generative ai", "genai"],
+            "Podaci / AI / ML",
+            [
+                "data", "database", "machine learning", "ml engineer", "mlops", "ai engineer",
+                "ai developer", "ai researcher", "artificial intelligence", "analytics", "scientist",
+                "llm", "nlp", "computer vision", "generative ai", "genai", "big data",
+                "podaci", "podataka", "analiza podataka", "analiticar podataka", "naucnik podataka",
+                "masinsko ucenje", "masinskog ucenja", "duboko ucenje", "vestacka inteligencija",
+                "vestacke inteligencije", "baza podataka", "obrada podataka"
+            ],
             ["aiml", "programiranje", "python"],
             "data scientist machine learning"),
 
         new(
             "security",
-            "Security",
-            ["security", "cyber", "secops", "soc", "pentest", "infosec", "firewall", "cryptography"],
+            "Bezbednost",
+            [
+                "security", "cyber", "secops", "soc", "pentest", "infosec", "firewall", "cryptography",
+                "bezbednost", "sigurnost", "informaciona bezbednost", "sajber", "sajber bezbednost",
+                "mrezna bezbednost", "penetraciono testiranje", "kriptografija"
+            ],
             ["sistemska-administracija", "programiranje", "devops"],
             "security engineer"),
 
         new(
             "design",
-            "UX / UI Design",
-            ["designer", "design", "ux", "ui", "product designer", "graphic", "visual"],
+            "UX / UI dizajn",
+            [
+                "designer", "design", "ux", "ui", "product designer", "graphic", "visual",
+                "dizajner", "dizajn", "grafik", "graficki dizajner", "korisnicko iskustvo",
+                "korisnicki interfejs", "produkt dizajner", "ui dizajner", "ux dizajner"
+            ],
             ["ux-dizajn", "figma"],
             "ux ui designer"),
 
         new(
             "product",
-            "Product / Project Management",
-            ["product manager", "project manager", "program manager", "product owner", "scrum", "business analyst", "delivery manager", "manager", "analyst"],
+            "Proizvod / projektni menadžment",
+            [
+                "product manager", "project manager", "program manager", "product owner", "scrum",
+                "business analyst", "delivery manager", "manager", "analyst", "agile",
+                "projektni menadzer", "projektnog menadzera", "produkt menadzer", "produkt menadzera",
+                "proizvod menadzer", "proizvod menadzera", "menadzer proizvoda", "menadzer projekta",
+                "vlasnik proizvoda", "poslovni analiticar", "analiticar", "menadzer",
+                "vodja projekta", "rukovodilac projekta", "rukovodi", "skram", "vodja tima", "vodje tima"
+            ],
             ["menadzment", "agile", "programiranje"],
             "product manager")
     ];
@@ -174,7 +192,9 @@ public static class RoleCatalog
 
 /// <summary>
 /// Keeps the aggregators from mixing non-IT jobs into the IT-only results.
-/// HelloWorld is already an IT board; Jooble and Remote OK are not.
+/// HelloWorld is already an IT board; Jooble and Remote OK are not. Serbian
+/// keywords are matched on folded Latin text, so Cyrillic titles such as
+/// „Софтверски инжењер” pass as well.
 /// </summary>
 public static class TechRelevance
 {
@@ -197,7 +217,29 @@ public static class TechRelevance
             "technical staff", "reinforcement learning", "deep learning", "computer vision", "nlp",
             "engineering manager", "engineering lead", "tech lead", "technical lead",
             "head of engineering", "head of technology", "vp of engineering", "director of engineering",
-            "solutions architect", "solution architect", "staff engineer", "staff software engineer"
+            "solutions architect", "solution architect", "staff engineer", "staff software engineer",
+            // Serbian (Latin and Cyrillic fold to the same keys).
+            "softversk", "softver", "programer", "programiranje", "programiranja", "razvoj softvera",
+            "razvijac softvera", "web programer", "web developer", "mobilni programer",
+            "mobilne aplikacije", "mobilna aplikacija", "mobilni developer", "mobilni inzenjer",
+            "sistem administrator", "sistemski administrator", "sistemski inzenjer",
+            "mrezni administrator", "mrezni inzenjer", "mrezni tehnicar", "it podrska",
+            "it podrska korisnicima", "tehnicka podrska", "podrska korisnicima", "helpdesk",
+            "racunarstvo", "racunarski", "racunarski inzenjer", "inzenjer racunarstva",
+            "informatika", "informaticar", "hardver", "odrzavanje racunara",
+            "testiranj", "test inzenjer", "test automatizacija", "rucno testiranje",
+            "kontrola kvaliteta", "osiguranje kvaliteta", "automatizacija testiranja",
+            "podaci", "podataka", "analiza podataka", "analiticar podataka", "naucnik podataka",
+            "masinsko ucenje", "masinskog ucenja", "duboko ucenje", "vestacka inteligencija",
+            "vestacke inteligencije", "obrada podataka", "baza podataka", "baze podataka",
+            "bezbednost", "informaciona bezbednost", "sajber", "sajber bezbednost",
+            "mrezna bezbednost", "kriptografija",
+            "dizajner", "dizajn", "korisnicko iskustvo", "korisnicki interfejs",
+            "produkt menadzer", "produkt menadzera", "projektni menadzer", "projektnog menadzera",
+            "proizvod menadzer", "proizvod menadzera", "menadzer proizvoda", "menadzer projekta",
+            "vlasnik proizvoda", "poslovni analiticar", "sistemski analiticar", "vodja projekta",
+            "rukovodilac projekta", "rukovodi", "vodja tima", "vodje tima", "skram", "agile",
+            "infrastruktura", "oblak"
         ],
         [],
         "");

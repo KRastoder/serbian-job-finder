@@ -3,21 +3,58 @@ const REFRESH_FOLLOW_UP_MS = 2_000;
 const MAX_REFRESH_FOLLOW_UPS = 6;
 const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
 const DAY_OPTIONS = [1, 7, 14, 30, 365];
+const LOCATION_IDS = ["sve", "beograd", "novi-sad", "nis", "kragujevac", "remote", "inostranstvo"];
+const WORK_IDS = ["sve", "remote", "hybrid", "onsite"];
 
 const LEVEL_LABELS = {
-  intern: "Intern",
+  intern: "Praksa",
   junior: "Junior",
   medior: "Medior",
   senior: "Senior"
 };
 
-const DAY_LABELS = {
-  1: "the last 24 hours",
-  7: "the last week",
-  14: "the last 2 weeks",
-  30: "the last month",
-  365: "the last year"
+const LOCATION_LABELS = {
+  sve: "Sve lokacije",
+  beograd: "Beograd",
+  "novi-sad": "Novi Sad",
+  nis: "Niš",
+  kragujevac: "Kragujevac",
+  remote: "Remote",
+  inostranstvo: "Inostranstvo"
 };
+
+const WORK_LABELS = {
+  sve: "Svi načini",
+  remote: "Remote",
+  hybrid: "Hibrid",
+  onsite: "Na lokaciji"
+};
+
+const WORK_MODE_LABELS = {
+  remote: "Remote",
+  hybrid: "Hibrid",
+  "on-site": "Na lokaciji"
+};
+
+const DAY_PHRASES = {
+  1: "u poslednja 24 sata",
+  7: "u poslednjih 7 dana",
+  14: "u poslednje 2 nedelje",
+  30: "u poslednjih mesec dana",
+  365: "u poslednjih godinu dana"
+};
+
+// Serbian month names are written out by hand so dates never depend on the
+// browser locale (which can switch to Cyrillic or English month names).
+const MONTHS_SHORT = [
+  "jan.", "feb.", "mar.", "apr.", "maj", "jun",
+  "jul", "avg.", "sep.", "okt.", "nov.", "dec."
+];
+
+const MONTHS_FULL = [
+  "januar", "februar", "mart", "april", "maj", "jun",
+  "jul", "avgust", "septembar", "oktobar", "novembar", "decembar"
+];
 
 const SOURCES = [
   ["helloworld", "HelloWorld"],
@@ -31,8 +68,8 @@ const SOURCES = [
 ];
 
 const THEME_COLORS = {
-  light: "#f2f0eb",
-  dark: "#0f0e0d"
+  light: "#ffffff",
+  dark: "#000000"
 };
 
 const state = {
@@ -62,6 +99,8 @@ const elements = {
   card: document.querySelector(".finder"),
   form: document.querySelector("#search-form"),
   role: document.querySelector("#role"),
+  location: document.querySelector("#location"),
+  work: document.querySelector("#work"),
   levelInputs: [...document.querySelectorAll('input[name="level"]')],
   dayInputs: [...document.querySelectorAll('input[name="days"]')],
   button: document.querySelector("#search-button"),
@@ -89,17 +128,17 @@ const elements = {
 };
 
 const fallbackRoles = [
-  ["all", "All IT jobs"],
-  ["full-stack", "Full Stack Developer"],
-  ["frontend", "Frontend Developer"],
-  ["backend", "Backend Developer"],
-  ["mobile", "Mobile Developer"],
+  ["all", "Svi IT poslovi"],
+  ["full-stack", "Full Stack programer"],
+  ["frontend", "Frontend programer"],
+  ["backend", "Backend programer"],
+  ["mobile", "Mobile programer"],
   ["devops", "DevOps / SRE"],
-  ["qa", "QA / Testing"],
-  ["data", "Data / AI / ML"],
-  ["security", "Security"],
-  ["design", "UX / UI Design"],
-  ["product", "Product / Project Management"]
+  ["qa", "QA / testiranje"],
+  ["data", "Podaci / AI / ML"],
+  ["security", "Bezbednost"],
+  ["design", "UX / UI dizajn"],
+  ["product", "Proizvod / projektni menadžment"]
 ];
 
 function normalizeLevels(value) {
@@ -113,10 +152,17 @@ function normalizeLevels(value) {
   return ALL_LEVELS.filter((level) => selected.has(level));
 }
 
+function normalizeChoice(value, allowed) {
+  const key = String(value || "").trim().toLowerCase();
+  return allowed.includes(key) ? key : allowed[0];
+}
+
 function storedPreferences() {
   try {
     return {
       role: window.localStorage.getItem("sjf-role"),
+      location: window.localStorage.getItem("sjf-location"),
+      work: window.localStorage.getItem("sjf-work"),
       levels: window.localStorage.getItem("sjf-levels"),
       days: Number(window.localStorage.getItem("sjf-days"))
     };
@@ -130,9 +176,13 @@ function initialPreferences() {
   const stored = storedPreferences();
   const dayValue = Number(params.get("days") || stored.days);
   const levelValue = params.has("levels") ? params.get("levels") : stored.levels;
+  const locationValue = params.has("location") ? params.get("location") : stored.location;
+  const workValue = params.has("work") ? params.get("work") : stored.work;
 
   return {
     role: params.get("role") || stored.role || "all",
+    location: normalizeChoice(locationValue, LOCATION_IDS),
+    work: normalizeChoice(workValue, WORK_IDS),
     levels: normalizeLevels(levelValue),
     days: DAY_OPTIONS.includes(dayValue) ? dayValue : 30
   };
@@ -143,8 +193,10 @@ function applyPreferences(preferences) {
     ? preferences.role
     : "all";
   elements.role.value = role;
+  elements.location.value = normalizeChoice(preferences.location, LOCATION_IDS);
+  elements.work.value = normalizeChoice(preferences.work, WORK_IDS);
 
-  const selectedLevels = new Set(preferences.levels);
+  const selectedLevels = new Set(preferences.levels || []);
   elements.levelInputs.forEach((input) => {
     input.checked = selectedLevels.size === 0 || selectedLevels.has(input.value);
   });
@@ -166,18 +218,22 @@ function readQuery() {
 
   return {
     role: elements.role.value || "all",
+    location: normalizeChoice(elements.location.value, LOCATION_IDS),
+    work: normalizeChoice(elements.work.value, WORK_IDS),
     levels,
     days: checkedDays ? Number(checkedDays.value) : 30
   };
 }
 
 function queryKey(query) {
-  return `${query.role}|${query.days}|${query.levels.join(",")}`;
+  return `${query.role}|${query.location}|${query.work}|${query.days}|${query.levels.join(",")}`;
 }
 
 function buildQueryString(query, refresh) {
   const params = new URLSearchParams({
     role: query.role,
+    location: query.location,
+    work: query.work,
     days: String(query.days)
   });
 
@@ -196,6 +252,8 @@ function rememberQuery(query) {
   try {
     window.localStorage.setItem("sjf-role", query.role);
     window.localStorage.setItem("sjf-days", String(query.days));
+    window.localStorage.setItem("sjf-location", query.location);
+    window.localStorage.setItem("sjf-work", query.work);
 
     if (query.levels.length > 0) {
       window.localStorage.setItem("sjf-levels", query.levels.join(","));
@@ -210,6 +268,18 @@ function rememberQuery(query) {
   url.searchParams.set("role", query.role);
   url.searchParams.set("days", String(query.days));
 
+  if (query.location !== "sve") {
+    url.searchParams.set("location", query.location);
+  } else {
+    url.searchParams.delete("location");
+  }
+
+  if (query.work !== "sve") {
+    url.searchParams.set("work", query.work);
+  } else {
+    url.searchParams.delete("work");
+  }
+
   if (query.levels.length > 0) {
     url.searchParams.set("levels", query.levels.join(","));
   } else {
@@ -220,55 +290,134 @@ function rememberQuery(query) {
 }
 
 function roleLabel(role) {
-  return state.roles.find((item) => item.id === role)?.label || "IT jobs";
+  return state.roles.find((item) => item.id === role)?.label || "IT poslovi";
 }
 
 function describeQuery(query) {
-  const levels = query.levels.length === 0
-    ? "All levels"
-    : query.levels.map((level) => LEVEL_LABELS[level]).join(" · ");
-  const windowLabel = DAY_LABELS[query.days] || DAY_LABELS[30];
+  const parts = [];
 
-  return `${levels} · posted in ${windowLabel}`;
+  if (query.location !== "sve") {
+    parts.push(LOCATION_LABELS[query.location] || query.location);
+  }
+
+  if (query.work !== "sve") {
+    parts.push(WORK_LABELS[query.work] || query.work);
+  }
+
+  parts.push(
+    query.levels.length === 0
+      ? "Svi nivoi"
+      : query.levels.map((level) => LEVEL_LABELS[level]).join(" · ")
+  );
+  parts.push(`objavljeno ${DAY_PHRASES[query.days] || DAY_PHRASES[30]}`);
+
+  return parts.join(" · ");
+}
+
+function pluralCategory(count) {
+  const value = Math.abs(Math.trunc(count));
+  const mod10 = value % 10;
+  const mod100 = value % 100;
+
+  if (mod10 === 1 && mod100 !== 11) {
+    return "one";
+  }
+
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return "few";
+  }
+
+  return "many";
+}
+
+function pluralSr(count, forms) {
+  return forms[pluralCategory(count)];
+}
+
+function positionsLabel(count) {
+  return `${count} ${pluralSr(count, { one: "pozicija", few: "pozicije", many: "pozicija" })}`;
+}
+
+function newPositionsMessage(count) {
+  const category = pluralCategory(count);
+
+  if (category === "one") {
+    return `Pojavila se ${count} nova pozicija.`;
+  }
+
+  if (category === "few") {
+    return `Pojavile su se ${count} nove pozicije.`;
+  }
+
+  return `Pojavilo se ${count} novih pozicija.`;
+}
+
+function upToDateMessage(count) {
+  if (count === 0) {
+    return "Sve je ažurno — nema novih pozicija za ove filtere.";
+  }
+
+  const category = pluralCategory(count);
+
+  if (category === "one") {
+    return `Sve je ažurno — proverena je ${count} pozicija.`;
+  }
+
+  if (category === "few") {
+    return `Sve je ažurno — proverene su ${count} pozicije.`;
+  }
+
+  return `Sve je ažurno — provereno je ${count} pozicija.`;
+}
+
+function workModeLabel(mode) {
+  if (!mode) {
+    return "";
+  }
+
+  return WORK_MODE_LABELS[String(mode).trim().toLowerCase()] || mode;
+}
+
+function startOfDay(input) {
+  return new Date(input.getFullYear(), input.getMonth(), input.getDate());
 }
 
 function formatPosted(value) {
   if (!value) {
-    return "Recently";
+    return "Nedavno";
   }
 
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) {
-    return "Recently";
+    return "Nedavno";
   }
 
-  const startOfDay = (input) => new Date(input.getFullYear(), input.getMonth(), input.getDate());
   const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86_400_000);
 
   if (days <= 0) {
-    return "Today";
+    return "Danas";
   }
 
   if (days === 1) {
-    return "Yesterday";
+    return "Juče";
   }
 
   if (days < 7) {
-    return `${days}d ago`;
+    return `Pre ${days} dana`;
   }
 
   if (days < 30) {
-    return `${Math.floor(days / 7)}w ago`;
+    const weeks = Math.floor(days / 7);
+    const unit = pluralSr(weeks, { one: "nedelju", few: "nedelje", many: "nedelja" });
+    return `Pre ${weeks} ${unit}`;
   }
 
-  const options = { day: "numeric", month: "short" };
+  const year = date.getFullYear() !== new Date().getFullYear()
+    ? ` ${date.getFullYear()}.`
+    : "";
 
-  if (date.getFullYear() !== new Date().getFullYear()) {
-    options.year = "numeric";
-  }
-
-  return date.toLocaleDateString("en-GB", options);
+  return `${date.getDate()}. ${MONTHS_SHORT[date.getMonth()]}${year}`;
 }
 
 function formatExactDate(value) {
@@ -282,11 +431,7 @@ function formatExactDate(value) {
     return "";
   }
 
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric"
-  });
+  return `${date.getDate()}. ${MONTHS_FULL[date.getMonth()]} ${date.getFullYear()}.`;
 }
 
 function formatDeadline(value) {
@@ -300,7 +445,11 @@ function formatDeadline(value) {
     return null;
   }
 
-  return `Apply by ${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+  const year = date.getFullYear() !== new Date().getFullYear()
+    ? ` ${date.getFullYear()}.`
+    : "";
+
+  return `Do ${date.getDate()}. ${MONTHS_SHORT[date.getMonth()]}${year}`;
 }
 
 function companyInitials(company) {
@@ -329,11 +478,13 @@ function syncBusyUi() {
   elements.progress.classList.toggle("is-active", lockControls);
   elements.button.classList.toggle("is-loading", searchBusy || updateBusy);
   elements.button.disabled = lockControls;
-  elements.buttonLabel.textContent = searchBusy ? "Scanning boards…" : "Find me a job!";
+  elements.buttonLabel.textContent = searchBusy ? "Pretražujem…" : "Nađi posao";
   elements.updateButton.classList.toggle("is-busy", updateBusy);
   elements.updateButton.disabled = lockControls || !state.hasResults;
-  elements.updateButtonLabel.textContent = updateBusy ? "Updating…" : "Update";
+  elements.updateButtonLabel.textContent = updateBusy ? "Osvežavam…" : "Osveži";
   elements.role.disabled = lockControls;
+  elements.location.disabled = lockControls;
+  elements.work.disabled = lockControls;
   elements.levelInputs.forEach((input) => {
     input.disabled = lockControls;
   });
@@ -348,17 +499,17 @@ function syncBusyUi() {
 
   elements.searchState.textContent = state.loading
     ? state.silentRequest
-      ? "Checking for new roles…"
+      ? "Proveravam nove pozicije…"
       : updateBusy
-        ? "Fetching the newest roles…"
-        : "Scanning the boards…"
+        ? "Preuzimam najnovije pozicije…"
+        : "Pretražujem sajtove…"
     : state.lastError
-      ? "Search failed"
+      ? "Pretraga nije uspela"
       : state.freshnessError
-        ? "Showing the last snapshot"
+        ? "Prikazujem poslednje rezultate"
         : state.hasResults
-          ? "Live results"
-          : "Ready when you are";
+          ? "Rezultati uživo"
+          : "Spremno za pretragu";
 }
 
 function renderSkeletons(count = 4) {
@@ -421,7 +572,7 @@ function renderSources(sources) {
 
       const count = document.createElement("span");
       count.className = "source-chip-count";
-      count.textContent = !source.enabled ? "off" : source.ok ? String(source.count) : "!";
+      count.textContent = !source.enabled ? "isklj." : source.ok ? String(source.count) : "!";
 
       chip.append(dot, label, count);
       return chip;
@@ -454,25 +605,77 @@ function renderEmpty(data, query) {
   icon.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.7" /><path d="m16 16 4.2 4.2" /></svg>';
 
   const heading = document.createElement("h3");
-  heading.textContent = "No matches right now.";
+  heading.textContent = "Nema rezultata za ove filtere.";
 
   const failed = data.sources.filter((source) => source.enabled && !source.ok);
-  const roleText = query.role === "all" ? "IT" : roleLabel(query.role).toLowerCase();
-  const levelText = query.levels.length === 0
-    ? ""
-    : ` at ${query.levels.map((level) => LEVEL_LABELS[level]).join(" / ")} level`;
-  const windowLabel = DAY_LABELS[query.days] || DAY_LABELS[30];
+  const roleText = query.role === "all"
+    ? "IT pozicija"
+    : `pozicija za ulogu „${roleLabel(query.role)}”`;
 
   const text = document.createElement("p");
-  text.textContent = `No ${roleText} roles${levelText} were posted in ${windowLabel}. Try a wider date range or more levels.${failed.length > 0 ? " One of the boards could not be reached." : ""}`;
+  text.textContent = `Nema ${roleText} za izabrane filtere. Proširi pretragu ili ukloni neki filter.${failed.length > 0 ? " Neki sajtovi trenutno nisu dostupni." : ""}`;
 
   wrapper.append(icon, heading, text);
+
+  const actions = document.createElement("div");
+  actions.className = "empty-actions";
+
+  const addAction = (label, mutate) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "recovery-button";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      const next = { ...query, levels: [...query.levels] };
+      mutate(next);
+      applyPreferences(next);
+      runSearch(readQuery(), { skeletons: true, trigger: "search" });
+    });
+    actions.append(button);
+  };
+
+  if (query.days < 30) {
+    addAction(
+      query.days === 1 ? "Proširi na nedelju dana" : "Proširi na mesec dana",
+      (next) => {
+        next.days = query.days === 1 ? 7 : 30;
+      }
+    );
+  } else if (query.days === 30) {
+    addAction("Proširi na godinu dana", (next) => {
+      next.days = 365;
+    });
+  }
+
+  if (query.levels.length > 0) {
+    addAction("Prikaži sve nivoe", (next) => {
+      next.levels = [];
+    });
+  }
+
+  if (query.location !== "sve") {
+    addAction("Prikaži sve lokacije", (next) => {
+      next.location = "sve";
+    });
+  }
+
+  if (query.work !== "sve") {
+    addAction("Prikaži sve načine rada", (next) => {
+      next.work = "sve";
+    });
+  }
+
+  if (actions.childElementCount > 0) {
+    wrapper.append(actions);
+  }
+
   elements.jobs.replaceChildren(wrapper);
 }
 
 function createJob(job, index, freshIds) {
   const card = elements.jobTemplate.content.firstElementChild.cloneNode(true);
-  const fresh = freshIds.has(job.id);
+  // Estimated dates (Joberty) never count as fresh/new.
+  const fresh = freshIds.has(job.id) && !job.postedAtEstimated;
   const level = ALL_LEVELS.includes(job.seniority) ? job.seniority : "medior";
 
   card.dataset.id = job.id;
@@ -485,36 +688,52 @@ function createJob(job, index, freshIds) {
   const avatar = card.querySelector(".job-avatar");
   avatar.textContent = companyInitials(job.company);
 
+  const companyName = job.company || "Firma nije navedena";
+
   const titleLink = card.querySelector(".job-title a");
   titleLink.href = job.url;
   titleLink.textContent = job.title;
-  titleLink.setAttribute("aria-label", `${job.title} at ${job.company} (opens in a new tab)`);
+  titleLink.setAttribute("aria-label", `${job.title} — ${companyName} (otvara se u novom tabu)`);
 
-  card.querySelector(".job-company strong").textContent = job.company || "Company not listed";
+  card.querySelector(".job-company strong").textContent = companyName;
 
-  const details = [...new Set([job.location, job.workMode].filter(Boolean))];
+  const details = [];
+
+  if (job.location) {
+    details.push(job.location);
+  }
+
+  const mode = workModeLabel(job.workMode);
+
+  if (mode && !(job.location && job.location.trim().toLowerCase() === mode.toLowerCase())) {
+    details.push(mode);
+  }
+
   card.querySelector(".job-location").textContent = details.join(" · ");
 
   const posted = card.querySelector(".job-posted");
 
   if (job.postedAt) {
     posted.dateTime = job.postedAt;
-    posted.title = `Posted ${formatExactDate(job.postedAt)}`;
-    posted.textContent = formatPosted(job.postedAt);
+    const exact = formatExactDate(job.postedAt);
+    posted.title = job.postedAtEstimated
+      ? `Procenjeno objavljeno: ${exact}`
+      : `Objavljeno: ${exact}`;
+    posted.textContent = `${job.postedAtEstimated ? "≈ " : ""}${formatPosted(job.postedAt)}`;
   } else {
-    posted.textContent = "Recently";
+    posted.textContent = "Nedavno";
   }
 
   if (fresh) {
     const newBadge = card.querySelector(".new-badge");
     newBadge.classList.add("is-visible");
-    newBadge.title = "Added since your last check";
+    newBadge.title = "Dodato od tvoje poslednje provere";
   }
 
   const levelBadge = card.querySelector(".level-badge");
   levelBadge.dataset.level = level;
   levelBadge.textContent = LEVEL_LABELS[level] || "Medior";
-  levelBadge.title = "Level estimated from the job title";
+  levelBadge.title = "Nivo je procenjen na osnovu naziva pozicije";
 
   const tags = card.querySelector(".job-tags");
 
@@ -544,12 +763,13 @@ function createJob(job, index, freshIds) {
   if (deadline) {
     const deadlineElement = card.querySelector(".job-deadline");
     deadlineElement.textContent = deadline;
+    deadlineElement.title = `Prijave do: ${formatExactDate(job.validThrough)}`;
     deadlineElement.hidden = false;
   }
 
   const apply = card.querySelector(".job-apply");
   apply.href = job.url;
-  apply.setAttribute("aria-label", `Apply for ${job.title} at ${job.company} (opens in a new tab)`);
+  apply.setAttribute("aria-label", `Otvori oglas: ${job.title} — ${companyName} (otvara se u novom tabu)`);
 
   return card;
 }
@@ -575,13 +795,13 @@ function updateFreshness() {
   const seconds = Math.max(0, Math.floor((Date.now() - state.lastFetchedAt.getTime()) / 1000));
 
   if (seconds < 5) {
-    elements.freshness.textContent = "Synced just now";
+    elements.freshness.textContent = "Upravo osveženo";
   } else if (seconds < 60) {
-    elements.freshness.textContent = `Synced ${seconds}s ago`;
+    elements.freshness.textContent = `Pre ${seconds} s`;
   } else if (seconds < 3_600) {
-    elements.freshness.textContent = `Synced ${Math.floor(seconds / 60)}m ago`;
+    elements.freshness.textContent = `Pre ${Math.floor(seconds / 60)} min`;
   } else {
-    elements.freshness.textContent = "Synced over an hour ago";
+    elements.freshness.textContent = "Pre više od sat vremena";
   }
 }
 
@@ -640,7 +860,7 @@ function renderResponse(data, context) {
 
   if (!isFirstResult && !queryChanged) {
     for (const job of data.jobs) {
-      if (!previousIds.has(job.id)) {
+      if (!previousIds.has(job.id) && !job.postedAtEstimated) {
         newIds.add(job.id);
       }
     }
@@ -661,20 +881,20 @@ function renderResponse(data, context) {
   state.lastQuery = { ...context.query, levels: [...context.query.levels] };
 
   const speedLabel = state.refreshing
-    ? "Updating"
+    ? "Osvežavam"
     : data.cached
-      ? "Instant"
+      ? "Iz keša"
       : context.elapsed < 0.1
-        ? "<0.1s"
-        : `${context.elapsed.toFixed(1)}s`;
+        ? "<0,1 s"
+        : `${context.elapsed.toFixed(1).replace(".", ",")} s`;
 
   const jobCount = data.jobs.length;
   elements.resultsHead.hidden = false;
   elements.resultsTitle.textContent = data.roleLabel;
   elements.resultsSub.textContent = describeQuery(context.query);
   elements.resultsKicker.textContent = jobCount === 0
-    ? "No matches"
-    : `${jobCount} ${jobCount === 1 ? "role" : "roles"} · ${speedLabel}`;
+    ? "Nema rezultata"
+    : `${positionsLabel(jobCount)} · ${speedLabel}`;
   elements.status.textContent = "";
   elements.sourceNote.hidden = true;
 
@@ -688,25 +908,25 @@ function renderResponse(data, context) {
   }
 
   if (state.refreshing) {
-    elements.freshness.textContent = "Checking for new roles…";
+    elements.freshness.textContent = "Proveravam nove pozicije…";
   } else {
     updateFreshness();
   }
 
   if (newIds.size > 0) {
     state.pendingUpdateToast = false;
-    const message = `${newIds.size} new ${newIds.size === 1 ? "job" : "jobs"} just appeared.`;
+    const message = newPositionsMessage(newIds.size);
     showToast(message);
     announce(message);
   } else if (state.pendingUpdateToast && !state.refreshing) {
     // The manual update may have been answered from cache while a background
     // refresh is still running; confirm once that refresh has finished.
     state.pendingUpdateToast = false;
-    const message = `You're up to date — ${data.jobs.length} ${data.jobs.length === 1 ? "role" : "roles"} checked.`;
+    const message = upToDateMessage(data.jobs.length);
     showToast(message);
     announce(message);
   } else if (context.trigger === "update" && !state.refreshing) {
-    const message = `You're up to date — ${data.jobs.length} ${data.jobs.length === 1 ? "role" : "roles"} checked.`;
+    const message = upToDateMessage(data.jobs.length);
     showToast(message);
     announce(message);
   } else if (context.trigger === "update") {
@@ -725,10 +945,10 @@ function renderError(message) {
   state.refreshing = false;
   elements.resultsHead.hidden = false;
   elements.resultsTitle.textContent = roleLabel(state.lastQuery?.role || elements.role.value);
-  elements.resultsKicker.textContent = "Search failed";
+  elements.resultsKicker.textContent = "Pretraga nije uspela";
   elements.sourceChips.replaceChildren();
   elements.sourceNote.hidden = true;
-  elements.freshness.textContent = "No connection";
+  elements.freshness.textContent = "Nema veze";
   elements.status.textContent = "";
 
   const wrapper = document.createElement("div");
@@ -740,14 +960,26 @@ function renderError(message) {
   icon.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 7v6" /><circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" /></svg>';
 
   const heading = document.createElement("h3");
-  heading.textContent = "That search did not go through.";
+  heading.textContent = "Pretraga nije prošla.";
 
   const text = document.createElement("p");
-  text.textContent = message || "Something went wrong while checking the job boards. Try again in a moment.";
+  text.textContent = message || "Nešto je pošlo po zlu pri proveri sajtova. Pokušaj ponovo za trenutak.";
 
-  wrapper.append(icon, heading, text);
+  const actions = document.createElement("div");
+  actions.className = "empty-actions";
+
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "recovery-button";
+  retry.textContent = "Pokušaj ponovo";
+  retry.addEventListener("click", () => {
+    runSearch(readQuery(), { refresh: true, skeletons: true, trigger: "search" });
+  });
+  actions.append(retry);
+
+  wrapper.append(icon, heading, text, actions);
   elements.jobs.replaceChildren(wrapper);
-  announce("Search failed. Try again.");
+  announce("Pretraga nije uspela. Pokušaj ponovo.");
 }
 
 async function runSearch(query, options = {}) {
@@ -785,11 +1017,11 @@ async function runSearch(query, options = {}) {
     elements.resultsTitle.textContent = roleLabel(query.role);
     elements.resultsSub.textContent = describeQuery(query);
     elements.resultsKicker.textContent = trigger === "update"
-      ? "Updating results"
-      : "Searching the boards";
+      ? "Osvežavam rezultate"
+      : "Pretražujem sajtove";
     elements.freshness.textContent = trigger === "update"
-      ? "Checking the boards…"
-      : "Scanning now…";
+      ? "Proveravam sajtove…"
+      : "Pretražujem upravo…";
     elements.syncLine.classList.remove("is-updating");
     elements.sourceNote.hidden = true;
     elements.status.textContent = "";
@@ -800,7 +1032,7 @@ async function runSearch(query, options = {}) {
       renderSourcesLoading();
     }
   } else {
-    elements.freshness.textContent = "Checking for updates…";
+    elements.freshness.textContent = "Proveravam nove pozicije…";
   }
 
   syncBusyUi();
@@ -818,7 +1050,7 @@ async function runSearch(query, options = {}) {
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-      throw new Error(data?.error || `The job search returned ${response.status}.`);
+      throw new Error(data?.error || `Pretraga je vratila grešku ${response.status}.`);
     }
 
     if (requestId !== state.activeRequest) {
@@ -847,15 +1079,15 @@ async function runSearch(query, options = {}) {
     if (silent && state.hasResults) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
-      elements.freshness.textContent = "Live update failed — retrying";
-      showToast("Live update failed. Retrying in a minute.", "error");
+      elements.freshness.textContent = "Provera uživo nije uspela — pokušavam ponovo";
+      showToast("Provera uživo nije uspela. Pokušavam ponovo za minut.", "error");
       scheduleAuto(AUTO_REFRESH_MS);
     } else if (trigger === "update" && state.hasResults) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
-      elements.freshness.textContent = "Update failed — showing previous results";
-      showToast("Could not fetch new results. Showing the last snapshot.", "error");
-      announce("Update failed. Showing previous results.");
+      elements.freshness.textContent = "Osvežavanje nije uspelo — prikazujem prethodne rezultate";
+      showToast("Nije moguće preuzeti nove rezultate. Prikazujem poslednje stanje.", "error");
+      announce("Osvežavanje nije uspelo. Prikazujem prethodne rezultate.");
       scheduleAuto(AUTO_REFRESH_MS);
     } else {
       state.pendingUpdateToast = false;
@@ -879,7 +1111,7 @@ async function runSearch(query, options = {}) {
 
 function driveTheme() {
   const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-  const action = theme === "dark" ? "Switch to light appearance" : "Switch to dark appearance";
+  const action = theme === "dark" ? "Prebaci na svetli režim" : "Prebaci na tamni režim";
 
   elements.themeToggle.setAttribute("aria-label", action);
   elements.themeToggle.title = action;
@@ -914,7 +1146,7 @@ async function loadRoles() {
     const response = await fetch("/api/roles", { cache: "no-store" });
 
     if (!response.ok) {
-      throw new Error("Could not load roles.");
+      throw new Error("Nije moguće učitati uloge.");
     }
 
     state.roles = await response.json();
@@ -952,6 +1184,14 @@ elements.updateButton.addEventListener("click", () => {
 });
 
 elements.role.addEventListener("change", () => {
+  rememberQuery(readQuery());
+});
+
+elements.location.addEventListener("change", () => {
+  rememberQuery(readQuery());
+});
+
+elements.work.addEventListener("change", () => {
   rememberQuery(readQuery());
 });
 

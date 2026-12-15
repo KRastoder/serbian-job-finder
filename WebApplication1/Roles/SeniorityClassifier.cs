@@ -6,6 +6,8 @@ namespace SerbianJobFinder.Roles;
 /// Guesses a listing's level from its title. Some boards expose their own
 /// level field; that is used as a hint when the title does not say.
 /// Generic titles fall back to "medior", the most common level on the boards.
+/// Titles and hints are folded to Latin first so Serbian Cyrillic and Latin
+/// spellings classify the same way.
 /// </summary>
 public static partial class SeniorityClassifier
 {
@@ -14,35 +16,37 @@ public static partial class SeniorityClassifier
     [GeneratedRegex(@"\b(intern|internship|praksa|praktikant|student)\b", RegexOptions.IgnoreCase)]
     private static partial Regex InternPattern();
 
-    [GeneratedRegex(@"\b(junior|jr|entry|graduate|trainee|pocetnik|početnik)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(junior|jr|entry|graduate|trainee|pocetnik|pripravnik|mladji)\b", RegexOptions.IgnoreCase)]
     private static partial Regex JuniorPattern();
 
-    [GeneratedRegex(@"\b(senior|sr|lead|staff|principal|architect|head|chief|director|vp|cto|manager)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(senior|sr|lead|staff|principal|architect|arhitekta|head|chief|director|direktor|vp|cto|manager|menadzer|stariji|glavni|vodja|rukovodilac)\b", RegexOptions.IgnoreCase)]
     private static partial Regex SeniorPattern();
 
-    [GeneratedRegex(@"\b(medior|mid|intermediate|midweight)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(medior|mid|intermediate|midweight|srednji)\b", RegexOptions.IgnoreCase)]
     private static partial Regex MediorPattern();
 
     public static string Detect(string? title, string? hint = null)
     {
-        if (!string.IsNullOrWhiteSpace(title))
+        var foldedTitle = SerbianText.Normalize(title);
+
+        if (foldedTitle.Length > 0)
         {
-            if (InternPattern().IsMatch(title))
+            if (InternPattern().IsMatch(foldedTitle))
             {
                 return "intern";
             }
 
-            if (JuniorPattern().IsMatch(title))
+            if (JuniorPattern().IsMatch(foldedTitle))
             {
                 return "junior";
             }
 
-            if (SeniorPattern().IsMatch(title))
+            if (SeniorPattern().IsMatch(foldedTitle))
             {
                 return "senior";
             }
 
-            if (MediorPattern().IsMatch(title))
+            if (MediorPattern().IsMatch(foldedTitle))
             {
                 return "medior";
             }
@@ -50,24 +54,26 @@ public static partial class SeniorityClassifier
 
         if (!string.IsNullOrWhiteSpace(hint))
         {
-            var normalized = hint.ToLowerInvariant();
+            var normalized = SerbianText.Normalize(hint);
 
-            if (normalized.Contains("intern"))
+            if (normalized.Contains("intern") || normalized.Contains("praksa") || normalized.Contains("praktikant"))
             {
                 return "intern";
             }
 
-            if (normalized.Contains("junior") || normalized.Contains("entry"))
+            if (normalized.Contains("junior") || normalized.Contains("entry") || normalized.Contains("pocetnik")
+                || normalized.Contains("pripravnik") || normalized.Contains("mladji"))
             {
                 return "junior";
             }
 
-            if (normalized.Contains("senior") || normalized.Contains("lead"))
+            if (normalized.Contains("senior") || normalized.Contains("lead") || normalized.Contains("stariji")
+                || normalized.Contains("glavni"))
             {
                 return "senior";
             }
 
-            if (normalized.Contains("mid") || normalized.Contains("medior"))
+            if (normalized.Contains("mid") || normalized.Contains("medior") || normalized.Contains("srednji"))
             {
                 return "medior";
             }

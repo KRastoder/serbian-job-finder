@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Globalization;
-using System.Text;
 using Microsoft.Extensions.Caching.Memory;
 using SerbianJobFinder.Models;
 using SerbianJobFinder.Roles;
@@ -15,8 +13,17 @@ public sealed class JobSearchService
     private const int MaxResponseJobs = 120;
     private const int LocalResponseJobs = 85;
 
-    private static readonly HashSet<string> LocalSourceIds =
-        new(StringComparer.Ordinal) { "infostud", "helloworld", "joberty", "linkedin" };
+    private static readonly (string Id, string Label)[] SourceDefinitions =
+    [
+        ("helloworld", "HelloWorld"),
+        ("infostud", "Infostud"),
+        ("joberty", "Joberty"),
+        ("linkedin", "LinkedIn"),
+        ("jooble", "Jooble"),
+        ("wwr", "We Work Remotely"),
+        ("remoteok", "Remote OK"),
+        ("jobicy", "Jobicy")
+    ];
 
     // A snapshot is "fresh" for two minutes. After that it is still served
     // instantly while a background refresh checks the boards again. The client
@@ -38,6 +45,7 @@ public sealed class JobSearchService
     private readonly IMemoryCache _cache;
     private readonly ILogger<JobSearchService> _logger;
     private readonly ConcurrentDictionary<string, Lazy<Task<SearchSnapshot>>> _refreshes = new();
+    private readonly ConcurrentDictionary<string, SourceHealthState> _health = new(StringComparer.Ordinal);
 
     public JobSearchService(
         HelloWorldSource helloWorld,
@@ -66,12 +74,16 @@ public sealed class JobSearchService
     public async Task<JobSearchResponse> SearchAsync(
         JobRole role,
         IReadOnlySet<string>? levels,
+        string? location,
+        string? work,
         int days,
         bool forceRefresh,
         CancellationToken cancellationToken)
     {
         days = Math.Clamp(days, 1, MaxAgeDays);
-        var cacheKey = $"search:v3:{role.Id}";
+        var locationId = JobLocationCatalog.NormalizeId(location);
+        var workId = WorkModeCatalog.NormalizeId(work);
+        var cacheKey = $"search:v4:{role.Id}";
 
         if (_cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
             && cached is not null)
@@ -82,7 +94,8 @@ public sealed class JobSearchService
                 {
                     // A background refresh is still running from a previous
                     // stale or manual refresh; keep polling clients informed.
-                    return Compose(cached, role, levels, days, cached: true, refreshing: true);
+                    return Compose(
+                        cached, role, levels, locationId, workId, days, cached: true, refreshing: true);
                 }
 
                 // Pick up a snapshot that may have just finished refreshing.
@@ -91,7 +104,8 @@ public sealed class JobSearchService
                     cached = latest;
                 }
 
-                return Compose(cached, role, levels, days, cached: true, refreshing: false);
+                return Compose(
+                    cached, role, levels, locationId, workId, days, cached: true, refreshing: false);
             }
 
             // Stale-while-revalidate: return the cached snapshot immediately
@@ -102,13 +116,16 @@ public sealed class JobSearchService
 
             if (refresh.IsCompletedSuccessfully)
             {
-                return Compose(refresh.Result, role, levels, days, cached: false, refreshing: false);
+                return Compose(
+                    refresh.Result, role, levels, locationId, workId, days, cached: false, refreshing: false);
             }
 
             return Compose(
                 cached,
                 role,
                 levels,
+                locationId,
+                workId,
                 days,
                 cached: true,
                 refreshing: !refresh.IsCompleted);
@@ -119,7 +136,8 @@ public sealed class JobSearchService
         try
         {
             var snapshot = await task.WaitAsync(cancellationToken);
-            return Compose(snapshot, role, levels, days, cached: false, refreshing: false);
+            return Compose(
+                snapshot, role, levels, locationId, workId, days, cached: false, refreshing: false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -134,10 +152,67 @@ public sealed class JobSearchService
     /// </summary>
     public async Task<JobSearchResponse> RefreshNowAsync(JobRole role, CancellationToken cancellationToken)
     {
-        var cacheKey = $"search:v3:{role.Id}";
+        var cacheKey = $"search:v4:{role.Id}";
         var task = StartRefresh(role, cacheKey);
         var snapshot = await task.WaitAsync(cancellationToken);
-        return Compose(snapshot, role, null, MaxAgeDays, cached: false, refreshing: false);
+        return Compose(
+            snapshot,
+            role,
+            null,
+            JobLocationCatalog.All,
+            WorkModeCatalog.All,
+            MaxAgeDays,
+            cached: false,
+            refreshing: false);
+    }
+
+    /// <summary>
+    /// Last observed status of every board, kept in memory by the search
+    /// service. Disabled sources (Jooble without an API key) are reported as
+    /// informational and do not degrade the overall status.
+    /// </summary>
+    public HealthResponse GetHealth()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var sources = SourceDefinitions
+            .Select(definition =>
+            {
+                if (_health.TryGetValue(definition.Id, out var state))
+                {
+                    return new SourceHealth(
+                        definition.Id,
+                        definition.Label,
+                        state.Ok,
+                        state.Enabled,
+                        state.Count,
+                        state.Message,
+                        state.LastCheckedAt,
+                        state.LastSuccessAt,
+                        state.SuccessCount,
+                        state.FailureCount);
+                }
+
+                // Not checked yet; the overall status is "starting" until the
+                // first snapshot finishes.
+                return new SourceHealth(
+                    definition.Id,
+                    definition.Label,
+                    Ok: true,
+                    Enabled: true,
+                    Count: 0,
+                    Message: null,
+                    LastCheckedAt: null,
+                    LastSuccessAt: null,
+                    SuccessCount: 0,
+                    FailureCount: 0);
+            })
+            .ToList();
+
+        var anyChecked = sources.Any(source => source.LastCheckedAt is not null);
+        var degraded = sources.Any(source => source.Enabled && !source.Ok);
+        var status = !anyChecked ? "starting" : degraded ? "degraded" : "ok";
+
+        return new HealthResponse(status, now, sources);
     }
 
     private bool IsRefreshing(string roleId) =>
@@ -246,18 +321,19 @@ public sealed class JobSearchService
             ("jobicy", "Jobicy", results[7])
         };
 
-        var cutoff = DateTimeOffset.UtcNow.AddDays(-MaxAgeDays);
         var now = DateTimeOffset.UtcNow;
+        var cutoff = now.AddDays(-MaxAgeDays);
 
         var jobs = sourceResults
             .SelectMany(source => source.Result.Jobs)
-            // Every card promises a posted date. Listings without one, and
-            // listings older than a year, are not useful here.
-            .Where(job => job.PostedAt is { } postedAt && postedAt >= cutoff)
+            // Every card promises a posted date. Listings without one, or
+            // older than a year, or past their application deadline are not
+            // useful here.
+            .Where(job => JobRules.IsActive(job, now, cutoff))
             // General boards occasionally slip a non-technical role into
             // their IT category; the title must still look like a tech role.
             .Where(job => TechRelevance.IsTech(job.Title))
-            .GroupBy(DedupKey, StringComparer.Ordinal)
+            .GroupBy(JobDedupe.Key, StringComparer.Ordinal)
             .Select(group => group
                 .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
                 .ThenByDescending(SourcePriority)
@@ -268,8 +344,9 @@ public sealed class JobSearchService
             .Take(MaxSnapshotJobs)
             .Select(job => job with
             {
-                IsNew = job.PostedAt is { } postedAt
-                    && postedAt >= now.AddDays(-3)
+                // Estimated dates (Joberty) must never trigger the "Novo"
+                // badge; only a real, recent posted date counts as new.
+                IsNew = JobRules.IsNew(job, now)
             })
             .ToList();
 
@@ -300,29 +377,34 @@ public sealed class JobSearchService
         SearchSnapshot snapshot,
         JobRole role,
         IReadOnlySet<string>? levels,
+        string locationId,
+        string workId,
         int days,
         bool cached,
         bool refreshing)
     {
-        var cutoff = DateTimeOffset.UtcNow.AddDays(-days);
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = now.AddDays(-days);
 
         var filtered = snapshot.Jobs
-            .Where(job => job.PostedAt is { } postedAt && postedAt >= cutoff)
+            .Where(job => JobRules.IsActive(job, now, cutoff))
             .Where(job => levels is null || levels.Contains(job.Seniority))
+            .Where(job => JobLocationCatalog.Matches(job, locationId))
+            .Where(job => WorkModeCatalog.Matches(job, workId))
             .ToList();
 
         // Local Serbian boards get the first 85 slots. Remote roles fill the
         // rest, so the page stays local-first without hiding remote work when
         // there are only a handful of local matches.
         var local = filtered
-            .Where(job => IsLocalSource(job.SourceId))
+            .Where(job => JobSourceCatalog.IsLocal(job.SourceId))
             .OrderByDescending(LocalRelevance)
             .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
             .Take(LocalResponseJobs)
             .ToList();
 
         var remote = filtered
-            .Where(job => !IsLocalSource(job.SourceId))
+            .Where(job => !JobSourceCatalog.IsLocal(job.SourceId))
             .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
             .Take(MaxResponseJobs - local.Count)
             .ToList();
@@ -375,7 +457,8 @@ public sealed class JobSearchService
             && unavailable is not null)
         {
             // The board failed recently; skip it until the cooldown expires
-            // instead of paying its timeout on every role rebuild.
+            // instead of paying its timeout on every role rebuild. The last
+            // failure stays visible in /api/health until a real fetch succeeds.
             return unavailable;
         }
 
@@ -404,6 +487,7 @@ public sealed class JobSearchService
                     elapsed);
             }
 
+            RecordSourceResult(sourceId, result);
             return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -413,10 +497,39 @@ public sealed class JobSearchService
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "{Source} failed unexpectedly", sourceName);
-            var result = SourceFetchResult.Empty(error: $"{sourceName} failed unexpectedly.");
+            var result = SourceFetchResult.Empty(error: $"{sourceName} trenutno nije dostupan.");
             _cache.Set(failureKey, result, SourceFailureCooldown);
+            RecordSourceResult(sourceId, result);
             return result;
         }
+    }
+
+    private void RecordSourceResult(string sourceId, SourceFetchResult result)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var success = result.Enabled && result.Error is null;
+        var failure = result.Enabled && result.Error is not null;
+
+        _health.AddOrUpdate(
+            sourceId,
+            _ => new SourceHealthState(
+                Ok: !failure,
+                result.Enabled,
+                result.Jobs.Count,
+                result.Error,
+                LastCheckedAt: now,
+                LastSuccessAt: success ? now : null,
+                SuccessCount: success ? 1 : 0,
+                FailureCount: failure ? 1 : 0),
+            (_, old) => new SourceHealthState(
+                Ok: !failure,
+                result.Enabled,
+                result.Jobs.Count,
+                result.Error,
+                LastCheckedAt: now,
+                LastSuccessAt: success ? now : old.LastSuccessAt,
+                SuccessCount: old.SuccessCount + (success ? 1 : 0),
+                FailureCount: old.FailureCount + (failure ? 1 : 0)));
     }
 
     private static JobSourceStatus BuildStatus(
@@ -428,21 +541,16 @@ public sealed class JobSearchService
         return new JobSourceStatus(id, label, ok, result.Enabled, 0, result.Error);
     }
 
-    private static bool IsLocalSource(string sourceId) =>
-        LocalSourceIds.Contains(sourceId);
-
     private static int LocalRelevance(JobPosting job)
     {
-        if (!IsLocalSource(job.SourceId))
+        if (!JobSourceCatalog.IsLocal(job.SourceId))
         {
             return 0;
         }
 
         // HelloWorld lists roles abroad under "Inostranstvo". Keep them as a
         // fallback, but let jobs based in Serbian cities lead the page.
-        return job.Location?.Contains("inostranstvo", StringComparison.OrdinalIgnoreCase) == true
-            ? 1
-            : 2;
+        return JobLocationCatalog.IsAbroad(job) ? 1 : 2;
     }
 
     private static int SourcePriority(JobPosting job) => job.SourceId switch
@@ -458,35 +566,15 @@ public sealed class JobSearchService
         _ => 0
     };
 
-    private static string DedupKey(JobPosting job)
-    {
-        // The same posting is syndicated across boards with different
-        // location/work-mode formatting. Treat a matching title and company as
-        // one role; the freshest posting wins, then the preferred source.
-        return $"{NormalizeKey(job.Title)}|{NormalizeKey(job.Company)}";
-    }
-
-    private static string NormalizeKey(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        var decomposed = value.ToLowerInvariant().Normalize(NormalizationForm.FormD);
-        var builder = new StringBuilder(decomposed.Length);
-
-        foreach (var character in decomposed)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark
-                && char.IsLetterOrDigit(character))
-            {
-                builder.Append(character);
-            }
-        }
-
-        return builder.ToString();
-    }
+    private sealed record SourceHealthState(
+        bool Ok,
+        bool Enabled,
+        int Count,
+        string? Message,
+        DateTimeOffset LastCheckedAt,
+        DateTimeOffset? LastSuccessAt,
+        int SuccessCount,
+        int FailureCount);
 
     private sealed record SearchSnapshot(
         IReadOnlyList<JobPosting> Jobs,

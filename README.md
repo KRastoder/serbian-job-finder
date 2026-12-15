@@ -1,6 +1,6 @@
 # Serbian Job Finder
 
-A minimal, fast job search for IT roles in Serbia. One page — pick a role, level, and freshness — get live results from 8 job boards: 4 Serbian/local (Infostud, HelloWorld, Joberty, LinkedIn) and 4 remote feeds (Jooble, We Work Remotely, Remote OK, Jobicy).
+A minimal, fast job search for IT roles in Serbia — read-only, single page, Serbian-only UI (Latin script). Pick a role, location, work mode, level, and freshness; get live results from 8 job boards: 4 Serbian/local (Infostud, HelloWorld, Joberty, LinkedIn) and 4 remote feeds (Jooble, We Work Remotely, Remote OK, Jobicy). No accounts, no database, no saved/applied tracking; every card links straight to the original posting.
 
 ![Screenshot](docs/screenshot-light.png#gh-light-mode-only)
 ![Screenshot](docs/screenshot-dark.png#gh-dark-mode-only)
@@ -17,6 +17,11 @@ dotnet run --urls http://127.0.0.1:5199
 
 Open **http://127.0.0.1:5199** in your browser.
 
+```bash
+# Run the unit tests (from the repository root)
+dotnet test serbian-job-finder.slnx
+```
+
 ---
 
 ## Features
@@ -24,11 +29,15 @@ Open **http://127.0.0.1:5199** in your browser.
 | Feature | Description |
 |---------|-------------|
 | **8 Sources** | 4 local (Infostud, HelloWorld, Joberty, LinkedIn) + 4 remote (Jooble, We Work Remotely, Remote OK, Jobicy) |
-| **Smart Filters** | Role, seniority (intern/junior/medior/senior), posted within (24h – 1 year) |
-| **Live Updates** | Auto-refresh every minute; manual **Update** answers instantly from cache and refreshes in the background |
+| **Serbia-Native Filters** | Role, city (`Beograd`, `Novi Sad`, `Niš`, `Kragujevac`), `Remote`, `Inostranstvo`; work mode `Remote` / `Hibrid` / `Na lokaciji`; level; posted within 24h – 1 year |
+| **Smart Matching** | Cyrillic ↔ Latin transliteration and diacritic folding for titles, skills, cities, levels, and dedupe |
+| **Live Updates** | Auto-refresh every minute; **Osveži** answers instantly from cache and refreshes in the background; **Novo** badge only for newly arriving jobs with a real posted date |
+| **Serbian UX** | Latin-script labels, Serbian pluralization (`1 pozicija`, `2 pozicije`, `5 pozicija`), deterministic dates (`Danas`, `Juče`, `Pre 3 dana`, `Do 15. jan.`), one-click empty-state recovery buttons |
 | **Dark/Light Mode** | System-aware, persisted, no gradients — clean editorial design |
-| **Server-Side Filtering** | 365-day snapshot cached per role; level/date filters are applied server-side from the cached snapshot when you search |
-| **Deduplication** | Same title + company = one card; freshest date wins, preferred source as tiebreaker |
+| **Server-Side Filtering** | 365-day snapshot cached per role; level, date, location, and work-mode filters are applied server-side from the cached snapshot |
+| **Trustworthy Data** | Expired postings hidden, normalized dedupe across legal suffixes, estimated Joberty dates shown as `≈` (never „Novo”), normalized Serbian salaries (`neto 1.200–1.500 EUR / mesec`) |
+| **Remote Eligibility** | Worldwide / Europe / EMEA remote roles are kept; country-locked and EU-only / EU-work-authorization roles are filtered out |
+| **Health Endpoint** | `GET /api/health` reports per-source status, counts, and failure history from memory |
 
 ---
 
@@ -47,17 +56,25 @@ The app answers *"what's fresh right now?"* — live public data. A database add
 │  └── Jobicy (10 min)       └── Jooble (on-demand)          │
 └─────────────────────────────────────────────────────────────┘
 ```
-A source that errors is skipped for 2 minutes (failure cooldown) instead of stalling every role rebuild against its timeout. Disabled sources (Jooble without an API key) are not retried.
+A source that errors is skipped for 2 minutes (failure cooldown) instead of stalling every role rebuild against its timeout. Disabled sources (Jooble without an API key) are not retried and are reported as informational in `/api/health`.
 
 ### Request Flow
-1. **Client** → `GET /api/jobs?role=backend&levels=senior&days=7`
+1. **Client** → `GET /api/jobs?role=backend&location=beograd&work=hybrid&levels=senior&days=7`
 2. **API** checks combined role snapshot cache
-   - Fresh (< 2 min) → return instantly (with `refreshing: true` if a refresh is still running)
-   - Stale or `refresh=true` → return cached immediately + trigger one background refresh; the client follows up every 2s (up to 6 times) while `refreshing` is true
-   - Missing → parallel fetch all 8 sources → filter, dedupe → cache → return
-3. **Client** polls every 60s (tab visible only); UI swaps only when job set changes
+   - Fresh (< 2 min) and no `refresh=true` → filter from cache and return instantly
+   - Stale or `refresh=true` → return cached immediately + trigger one background refresh (or the fresh result directly if the refresh finishes synchronously from warm source caches); the client follows up every 2s (up to 6 times) while `refreshing` is true
+   - Missing → parallel fetch all 8 sources → clean, filter, dedupe → cache → return
+3. **Client** polls every 60s (tab visible only); UI swaps only when the job set changes
 
-Each snapshot keeps up to 500 jobs from the last 365 days. A response returns up to 120 jobs: local boards first (up to 85), remote roles fill the rest.
+Each snapshot keeps up to 500 active jobs from the last 365 days; a response returns up to 120 jobs: local boards first (up to 85), remote roles fill the rest.
+
+### Data Quality Rules
+- **Expiry:** jobs with `validThrough < now` are dropped when the snapshot is built and again when each response is composed.
+- **Dedupe:** key = normalized title + normalized company. Cyrillic/Latin fold together; trailing legal suffixes (`d.o.o.`, `a.d.`, `doo`, `ad`, `llc`, `inc`, `gmbh`, `ltd`, `corp`, `plc`, `co`, `kg`, `rs`, `srbija`, `serbia`) are stripped. Missing/generic companies fall back to `title|id:{job.Id}` so unrelated jobs are never merged. Unlisted companies display as `Firma nije navedena`.
+- **Estimated dates:** Joberty exposes only an expiry date, so its posted date is derived from it and marked `postedAtEstimated: true`. The UI shows `≈ Danas` / `≈ Pre 3 dana` and estimated jobs never trigger the „Novo” badge.
+- **Salaries:** one Serbian format across boards via `SalaryFormatter` — e.g. `neto 1.200–1.500 EUR / mesec`, `bruto 4.000–4.300 EUR / mesec`, `200.000–300.000 USD / god.`, `od …` / `do …` for single bounds. Unrecognized Jooble text falls back to the raw value.
+- **Work mode:** `Remote` = `WorkMode == "Remote"` or remote text in the location; `Hibrid` = `Hybrid`; `Na lokaciji` = explicit `On-site` or a local board (plus Jooble) with no work mode. `Remote` location filter uses the same rule. Cards show `Remote` / `Hibrid` / `Na lokaciji`.
+- **Remote eligibility:** `RemoteLocation.Classify` returns `Worldwide` / `Europe` / `Restricted`. Worldwide, Europe/EMEA, Serbia/Balkan, pure remote, and mixed lists containing EMEA pass; country-locked roles and any EU/EEA/EU-work-authorization requirement are rejected (Serbia is not in the EU).
 
 ### Source Priority (tiebreaker)
 `Infostud > HelloWorld > Joberty > LinkedIn > Jooble > WWR > Remote OK > Jobicy`
@@ -68,27 +85,36 @@ Each snapshot keeps up to 500 jobs from the last 365 days. A response returns up
 
 ```
 WebApplication1/
-├── Program.cs                 # Minimal API, DI, static files
-├── Models/JobModels.cs        # JobPosting, JobSearchResponse, SourceFetchResult
+├── Program.cs                    # Minimal API, DI, static files, /api/health
+├── Models/JobModels.cs           # JobPosting, JobSearchResponse, SourceHealth, HealthResponse, SourceFetchResult
+├── Formatting/
+│   └── SalaryFormatter.cs        # FormatRange / Normalize / NormalizeOrRaw → Serbian salary format
 ├── Roles/
-│   ├── RoleCatalog.cs         # 11 roles, keyword matching, tech relevance
-│   ├── SeniorityClassifier.cs # Title-based level detection
-│   └── RemoteLocation.cs      # Filters region-locked remotes (US-only, etc.)
+│   ├── RoleCatalog.cs            # 11 Serbian-labeled roles, keyword matching, TechRelevance
+│   ├── SeniorityClassifier.cs    # Title/hint level detection incl. Serbian keywords
+│   ├── RemoteLocation.cs         # Worldwide / Europe / Restricted classification
+│   ├── JobFilters.cs             # Location + work-mode catalogs and matching
+│   ├── JobSourceCatalog.cs       # Local source IDs
+│   └── SerbianText.cs            # Cyrillic→Latin fold, diacritic stripping, token-safe normalize
 ├── Services/
-│   ├── JobSearchService.cs    # Parallel fetch, dedupe, role snapshot cache, SWR refresh, failure cooldown
-│   ├── CacheWarmup.cs         # Pre-fills all roles at startup, refreshes every 4 min
-│   ├── HelloWorldSource.cs    # Category pages + JSON-LD detail fetch
-│   ├── InfostudSource.cs      # Next.js __NEXT_DATA__ payload
-│   ├── JobertySource.cs       # Public JSON API (backend.joberty.com)
-│   ├── LinkedInSource.cs      # Guest job cards (5 queries, spaced, 30m cache + 10m rate-limit cooldown)
-│   ├── JoobleSource.cs        # Official API (requires key)
-│   ├── WeWorkRemotelySource.cs# 7 RSS feeds
-│   ├── RemoteOkSource.cs      # Public JSON API
-│   └── JobicySource.cs        # Public remote jobs API
+│   ├── JobSearchService.cs       # Parallel fetch, snapshot rules, cache, SWR refresh, cooldown, health
+│   ├── JobDedupe.cs              # Cross-board dedupe key + legal-suffix stripping
+│   ├── JobRules.cs               # Pure active/expired and „Novo” rules
+│   ├── CacheWarmup.cs            # Pre-fills all roles at startup, refreshes every 4 min
+│   ├── HelloWorldSource.cs       # Category pages + JSON-LD detail fetch
+│   ├── InfostudSource.cs         # Next.js __NEXT_DATA__ payload
+│   ├── JobertySource.cs          # Public JSON API (backend.joberty.com)
+│   ├── LinkedInSource.cs         # Guest job cards (5 queries, spaced, 30m cache + 10m rate-limit cooldown)
+│   ├── JoobleSource.cs           # Official API (requires key)
+│   ├── WeWorkRemotelySource.cs   # 7 RSS feeds
+│   ├── RemoteOkSource.cs         # Public JSON API
+│   └── JobicySource.cs           # Public remote jobs API
 └── wwwroot/
-    ├── index.html             # Shell, templates, semantic markup
-    ├── css/app.css            # Light/dark, SF Pro / system fonts, responsive
-    └── js/app.js              # Search, filters, theme, polling, update
+    ├── index.html                # Serbian shell, templates, semantic markup
+    ├── css/app.css               # Light/dark, accessible contrast, responsive, 40–48px mobile targets
+    └── js/app.js                 # Search, filters, Serbian plurals/dates, theme, polling, update
+WebApplication1.Tests/            # xUnit tests for pure logic (238 tests)
+serbian-job-finder.slnx           # Solution including app + tests
 ```
 
 ---
@@ -97,24 +123,41 @@ WebApplication1/
 
 | Endpoint | Description |
 |----------|-------------|
-| `GET /api/roles` | All available role IDs + labels |
-| `GET /api/jobs?role=frontend` | Jobs for role (defaults: all levels, 30 days) |
-| `GET /api/jobs?role=backend&levels=junior,medior&days=7` | Filtered (applied server-side from the cached snapshot) |
+| `GET /api/roles` | All available role IDs + Serbian labels |
+| `GET /api/jobs?role=frontend` | Jobs for role (defaults: all levels, all locations, all work modes, 30 days) |
+| `GET /api/jobs?role=backend&location=beograd&work=onsite&levels=junior,medior&days=7` | Filtered (applied server-side from the cached snapshot) |
 | `GET /api/jobs?role=frontend&refresh=true` | Trigger a background refresh; returns the cached snapshot immediately with `refreshing: true` (waits only if no snapshot exists yet) |
+| `GET /api/health` | In-memory source health (no-store) |
 
-**Params:** `role` (id), `levels` (csv), `days` (1/7/14/30/365), `refresh` (bool)
+**`/api/jobs` params:**
+
+| Param | Values |
+|-------|--------|
+| `role` | `all`, `full-stack`, `frontend`, `backend`, `mobile`, `devops`, `qa`, `data`, `security`, `design`, `product` (unknown → `400 {"error":"Nepoznata uloga."}`) |
+| `location` | `sve` (default), `beograd`, `novi-sad`, `nis`, `kragujevac`, `remote`, `inostranstvo` (unknown falls back to `sve`) |
+| `work` | `sve` (default), `remote`, `hybrid`, `onsite` (unknown falls back to `sve`) |
+| `levels` | CSV of `intern`, `junior`, `medior`, `senior` (missing/empty/all four = no filter) |
+| `days` | `1`, `7`, `14`, `30` (default), `365` |
+| `refresh` | `true` to trigger a background refresh |
+
+**Job fields:** `id`, `title`, `company`, `location`, `workMode`, `url`, `sourceId`, `sourceLabel`, `postedAt`, `postedAtEstimated`, `validThrough`, `salary`, `tags`, `seniority`, `isNew`.
+
+**`/api/health` response:** `status` is `starting` (no source checked yet), `ok`, or `degraded` (any enabled source currently failing). Each entry in `sources` carries `id`, `label`, `ok`, `enabled`, `count`, `message`, `lastCheckedAt`, `lastSuccessAt`, `successCount`, `failureCount`. A disabled source (Jooble without a key) is `enabled: false`, `ok: true` and does not degrade the overall status. The last failure stays visible until a real fetch succeeds again; cached failure-cooldown results do not overwrite it.
+
+**UI preferences:** `role`, `location`, `work`, `levels`, `days` are mirrored into the URL query string and (only preferences) `localStorage` keys `sjf-role`, `sjf-location`, `sjf-work`, `sjf-levels`, `sjf-days`, `sjf-theme`.
 
 ---
 
 ## Adding a Source
 
-1. Create `NewSource.cs` implementing `FetchAsync(JobRole, CancellationToken) → Task<SourceFetchResult>` and cache its results in `IMemoryCache`
+1. Create `NewSource.cs` implementing `FetchAsync(JobRole, CancellationToken) → Task<SourceFetchResult>` and cache its results in `IMemoryCache`. Return Serbian user-facing error messages (they are displayed directly in the UI) and use `JobDedupe.UnlistedCompany` for missing companies.
 2. Register in `Program.cs`: `builder.Services.AddSingleton<NewSource>()`
-3. Inject it into `JobSearchService`, add a `SafeFetchAsync(...)` call in `BuildSnapshotAsync`, and add it to the `results` array and `sourceResults` map
-4. Add the source ID to `LocalSourceIds` and `SourcePriority` if it is a Serbian board
-5. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules
-6. Add the source to the `SOURCES` array in `js/app.js` (plain JavaScript — used for loading chips; results render all sources returned by the API)
-7. Optionally add a link in the footer in `index.html`
+3. Inject it into `JobSearchService`, add a `SafeFetchAsync(...)` call in `BuildSnapshotAsync`, and add it to the `results` array, `sourceResults` map, and `SourceDefinitions` (for `/api/health`).
+4. If it is a Serbian board, add its source ID to `JobSourceCatalog.LocalSourceIds` (`Roles/JobSourceCatalog.cs`) and to `SourcePriority`.
+5. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules.
+6. Add the source to the `SOURCES` array in `js/app.js` (used for loading chips; results render all sources returned by the API).
+7. Optionally add a link in the footer in `index.html`.
+8. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
 
 ---
 
@@ -126,7 +169,17 @@ Free API key at [jooble.org/api/about](https://jooble.org/api/about). Add to `ap
 "Jooble": { "ApiKey": "your-key" }
 ```
 
-Without a key, Jooble shows as `off` and the other sources still work.
+Without a key, Jooble shows as `isklj.` in the UI, `enabled: false` in `/api/health`, and the other sources still work.
+
+---
+
+## Tests
+
+`WebApplication1.Tests` is an xUnit project (`net10.0`) covering the pure logic: `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `SeniorityClassifier`, `SalaryFormatter`, and `JobRules` (expiry and „Novo” rules).
+
+```bash
+dotnet test serbian-job-finder.slnx
+```
 
 ---
 
@@ -137,6 +190,7 @@ Without a key, Jooble shows as `off` and the other sources still work.
 - LinkedIn guest endpoint — personal use only
 - Every card links to original posting; no full descriptions stored
 - Remote OK used with attribution per their terms
+- Read-only: no accounts, database, or application tracking
 
 ---
 
@@ -145,4 +199,5 @@ Without a key, Jooble shows as `off` and the other sources still work.
 - **Backend**: .NET 10, Minimal APIs, `IMemoryCache`, `HttpClient` (HTTP/2, pooled, 4s connect timeout)
 - **Frontend**: Vanilla JavaScript (single `/js/app.js`, no build step), CSS custom properties, semantic HTML
 - **Parsing**: AngleSharp (HTML), `System.Text.Json` (JSON), LINQ to XML (RSS)
-- **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", Inter, system-ui`
+- **Tests**: xUnit, `Microsoft.NET.Test.Sdk`, Coverlet
+- **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui`

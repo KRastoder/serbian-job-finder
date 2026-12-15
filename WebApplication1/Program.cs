@@ -70,6 +70,8 @@ app.MapGet("/api/roles", () => RoleCatalog.Roles.Select(role => new
 app.MapGet("/api/jobs", async (
     string? role,
     string? levels,
+    string? location,
+    string? work,
     int? days,
     bool? refresh,
     JobSearchService search,
@@ -82,16 +84,20 @@ app.MapGet("/api/jobs", async (
     {
         return Results.BadRequest(new
         {
-            error = "Unknown role.",
+            error = "Nepoznata uloga.",
             roles = RoleCatalog.Roles.Select(item => item.Id)
         });
     }
 
     var levelFilter = SeniorityClassifier.ParseFilter(levels);
+    var locationId = JobLocationCatalog.NormalizeId(location);
+    var workId = WorkModeCatalog.NormalizeId(work);
     var window = days is 1 or 7 or 14 or 30 or 365 ? days.Value : 30;
     var result = await search.SearchAsync(
         resolved,
         levelFilter,
+        locationId,
+        workId,
         window,
         refresh == true,
         cancellationToken);
@@ -102,6 +108,13 @@ app.MapGet("/api/jobs", async (
     http.Response.Headers.Pragma = "no-cache";
 
     return Results.Ok(result);
+});
+
+app.MapGet("/api/health", (JobSearchService search, HttpContext http) =>
+{
+    http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    http.Response.Headers.Pragma = "no-cache";
+    return Results.Ok(search.GetHealth());
 });
 
 app.MapFallbackToFile("index.html");

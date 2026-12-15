@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Caching.Memory;
+using SerbianJobFinder.Formatting;
 using SerbianJobFinder.Models;
 using SerbianJobFinder.Roles;
 
@@ -33,7 +33,7 @@ public sealed class RemoteOkSource
             var allJobs = await GetAllJobsAsync(cancellationToken);
 
             var jobs = allJobs
-                .Where(job => IsRelevantLocation(job.Location))
+                .Where(job => RemoteLocation.IsRelevant(job.Location))
                 // Tags on Remote OK are noisy ("testing", "analyst", "web dev"),
                 // so only the title decides whether a listing is an IT role.
                 .Where(job => TechRelevance.IsTech(job.Position))
@@ -52,7 +52,7 @@ public sealed class RemoteOkSource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Remote OK fetch failed");
-            return SourceFetchResult.Empty(error: "Remote OK could not be reached right now.");
+            return SourceFetchResult.Empty(error: "Remote OK trenutno nije dostupan.");
         }
     }
 
@@ -98,7 +98,8 @@ public sealed class RemoteOkSource
             }
 
             var position = positionElement.GetString();
-            var company = GetString(element, "company") ?? "Company not listed";
+            var company = Clean(GetString(element, "company"));
+            company = company.Length > 0 ? company : JobDedupe.UnlistedCompany;
             var location = GetString(element, "location");
             var slug = GetString(element, "slug");
             var url = GetString(element, "url") ?? GetString(element, "apply_url");
@@ -134,9 +135,12 @@ public sealed class RemoteOkSource
             }
 
             var postedAt = ParseDate(GetString(element, "date"));
-            var salary = FormatSalary(
+            // Remote OK reports annual USD ranges.
+            var salary = SalaryFormatter.FormatRange(
                 GetDecimal(element, "salary_min"),
-                GetDecimal(element, "salary_max"));
+                GetDecimal(element, "salary_max"),
+                "USD",
+                "year");
 
             jobs.Add(new RemoteJob(
                 position,
@@ -175,59 +179,6 @@ public sealed class RemoteOkSource
         var value = $"{job.Company}|{job.Position}|{job.Url}";
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(value)))[..16].ToLowerInvariant();
-    }
-
-    private static bool IsRelevantLocation(string? location)
-    {
-        if (string.IsNullOrWhiteSpace(location))
-        {
-            return true;
-        }
-
-        var normalized = location.ToLowerInvariant();
-
-        // On-site or country-locked roles are not useful for a Serbia-based
-        // job seeker. Keep worldwide, Europe/EMEA and genuinely remote roles.
-        if (normalized.Contains("us only")
-            || normalized.Contains("usa only")
-            || normalized.Contains("united states")
-            || normalized.Contains("canada")
-            || normalized.Contains("uk only")
-            || normalized.Contains("americas")
-            || normalized.Contains("north america")
-            || Regex.IsMatch(normalized, @"\b(us|usa|u\.s\.)\b"))
-        {
-            return false;
-        }
-
-        return normalized.Contains("worldwide")
-            || normalized.Contains("anywhere")
-            || normalized.Contains("global")
-            || normalized.Contains("europe")
-            || normalized.Contains("emea")
-            || normalized.Contains("serbia")
-            || normalized.Contains("balkan")
-            || normalized.Contains("remote");
-    }
-
-    private static string? FormatSalary(decimal? min, decimal? max)
-    {
-        if (min is > 0 && max is > 0)
-        {
-            return $"${min.Value / 1000:0}k–${max.Value / 1000:0}k";
-        }
-
-        if (min is > 0)
-        {
-            return $"${min.Value / 1000:0}k+";
-        }
-
-        if (max is > 0)
-        {
-            return $"up to ${max.Value / 1000:0}k";
-        }
-
-        return null;
     }
 
     private static DateTimeOffset? ParseDate(string? value)

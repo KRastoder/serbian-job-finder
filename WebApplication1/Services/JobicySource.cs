@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Caching.Memory;
+using SerbianJobFinder.Formatting;
 using SerbianJobFinder.Models;
 using SerbianJobFinder.Roles;
 
@@ -51,7 +52,7 @@ public sealed class JobicySource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Jobicy fetch failed");
-            return SourceFetchResult.Empty(error: "Jobicy could not be reached right now.");
+            return SourceFetchResult.Empty(error: "Jobicy trenutno nije dostupan.");
         }
     }
 
@@ -122,7 +123,7 @@ public sealed class JobicySource
             jobs.Add(new JobicyJob(
                 GetInt(element, "id"),
                 title,
-                company.Length > 0 ? company : "Company not listed",
+                company.Length > 0 ? company : JobDedupe.UnlistedCompany,
                 Clean(GetString(element, "jobGeo")),
                 GetString(element, "jobLevel"),
                 url,
@@ -206,46 +207,12 @@ public sealed class JobicySource
             return null;
         }
 
-        var currency = Clean(GetString(element, "salaryCurrency"));
-        var symbol = currency.ToUpperInvariant() switch
-        {
-            "USD" => "$",
-            "EUR" => "€",
-            "GBP" => "£",
-            "" => "",
-            _ => currency + " "
-        };
-
-        var period = Clean(GetString(element, "salaryPeriod")).ToLowerInvariant() switch
-        {
-            "yearly" or "annual" => " / yr",
-            "monthly" => " / mo",
-            "weekly" => " / wk",
-            "daily" => " / day",
-            "hourly" => " / hr",
-            _ => ""
-        };
-
-        var low = min is > 0 ? FormatAmount(min.Value) : null;
-        var high = max is > 0 ? FormatAmount(max.Value) : null;
-
-        if (low is not null && high is not null)
-        {
-            return $"{symbol}{low}–{symbol}{high}{period}";
-        }
-
-        if (low is not null)
-        {
-            return $"{symbol}{low}+{period}";
-        }
-
-        return $"up to {symbol}{high}{period}";
+        return SalaryFormatter.FormatRange(
+            min,
+            max,
+            Clean(GetString(element, "salaryCurrency")),
+            Clean(GetString(element, "salaryPeriod")));
     }
-
-    private static string FormatAmount(decimal value) =>
-        value >= 1000
-            ? (value / 1000).ToString("0.#", CultureInfo.InvariantCulture) + "k"
-            : value.ToString("0", CultureInfo.InvariantCulture);
 
     private static DateTimeOffset? ParseDate(string? value)
     {

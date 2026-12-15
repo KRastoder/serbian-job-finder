@@ -72,8 +72,8 @@ public sealed class LinkedInSource
         {
             _logger.LogWarning(exception, "LinkedIn fetch failed");
             var message = exception is InvalidOperationException
-                ? "LinkedIn is rate-limiting requests. It will retry in a few minutes."
-                : "LinkedIn could not be reached right now.";
+                ? "LinkedIn ograničava broj zahteva. Pokušaće ponovo za nekoliko minuta."
+                : "LinkedIn trenutno nije dostupan.";
             return SourceFetchResult.Empty(error: message);
         }
     }
@@ -252,7 +252,7 @@ public sealed class LinkedInSource
             jobs.Add(new LinkedInJob(
                 id,
                 title,
-                company.Length > 0 ? company : "Company not listed",
+                company.Length > 0 ? company : JobDedupe.UnlistedCompany,
                 location.Length > 0 ? location : "Serbia",
                 WorkMode(location),
                 url,
@@ -282,33 +282,11 @@ public sealed class LinkedInSource
         };
     }
 
-    private static bool IsSerbiaRelevant(string location)
-    {
-        if (string.IsNullOrWhiteSpace(location))
-        {
-            return true;
-        }
+    private static bool IsSerbiaRelevant(string location) =>
+        JobLocationCatalog.IsSerbiaRelated(location);
 
-        var normalized = location.ToLowerInvariant();
-
-        return normalized.Contains("serbia")
-            || normalized.Contains("srbija")
-            || normalized.Contains("remote")
-            || normalized.Contains("beograd")
-            || normalized.Contains("belgrade")
-            || normalized.Contains("novi sad")
-            || normalized.Contains("kragujevac")
-            || normalized.Contains("subotica")
-            || normalized.Contains("nis")
-            || normalized.Contains("niš");
-    }
-
-    private static string? WorkMode(string location)
-    {
-        return location.Contains("remote", StringComparison.OrdinalIgnoreCase)
-            ? "Remote"
-            : null;
-    }
+    private static string? WorkMode(string location) =>
+        WorkModeCatalog.DetectFromText(location);
 
     private static bool TryCleanUrl(string? value, out string url)
     {

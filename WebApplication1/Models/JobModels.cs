@@ -11,6 +11,7 @@ public sealed record JobPosting
     public required string SourceId { get; init; }
     public required string SourceLabel { get; init; }
     public DateTimeOffset? PostedAt { get; init; }
+    public bool PostedAtEstimated { get; init; }
     public DateTimeOffset? ValidThrough { get; init; }
     public string? Salary { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = [];
@@ -34,6 +35,23 @@ public sealed record JobSearchResponse(
     DateTimeOffset FetchedAt,
     bool Cached,
     bool Refreshing = false);
+
+public sealed record SourceHealth(
+    string Id,
+    string Label,
+    bool Ok,
+    bool Enabled,
+    int Count,
+    string? Message,
+    DateTimeOffset? LastCheckedAt,
+    DateTimeOffset? LastSuccessAt,
+    int SuccessCount,
+    int FailureCount);
+
+public sealed record HealthResponse(
+    string Status,
+    DateTimeOffset CheckedAt,
+    IReadOnlyList<SourceHealth> Sources);
 
 public sealed record SourceFetchResult(
     IReadOnlyList<JobPosting> Jobs,

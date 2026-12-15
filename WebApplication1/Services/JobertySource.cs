@@ -56,7 +56,7 @@ public sealed class JobertySource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Joberty fetch failed");
-            return SourceFetchResult.Empty(error: "Joberty could not be reached right now.");
+            return SourceFetchResult.Empty(error: "Joberty trenutno nije dostupan.");
         }
     }
 
@@ -156,7 +156,7 @@ public sealed class JobertySource
             jobs.Add(new JobertyJob(
                 id,
                 title,
-                company.Length > 0 ? company : "Company not listed",
+                company.Length > 0 ? company : JobDedupe.UnlistedCompany,
                 FormatLocation(cities),
                 WorkMode(cities),
                 BuildUrl(id, companySlug, title),
@@ -185,6 +185,9 @@ public sealed class JobertySource
             SourceId = "joberty",
             SourceLabel = "Joberty",
             PostedAt = job.PostedAt,
+            // Joberty exposes only an expiry date, so the posted date is
+            // derived from it and must be shown as approximate.
+            PostedAtEstimated = true,
             ValidThrough = job.ValidThrough,
             Tags = job.Tags,
             Seniority = SeniorityClassifier.Detect(job.Title, job.Seniority)
@@ -198,21 +201,7 @@ public sealed class JobertySource
             return true;
         }
 
-        return cities.Any(city =>
-        {
-            var normalized = city.ToLowerInvariant();
-
-            return normalized.Contains("serbia")
-                || normalized.Contains("srbija")
-                || normalized.Contains("remote")
-                || normalized.Contains("beograd")
-                || normalized.Contains("belgrade")
-                || normalized.Contains("novi sad")
-                || normalized.Contains("kragujevac")
-                || normalized.Contains("subotica")
-                || normalized.Contains("nis")
-                || normalized.Contains("niš");
-        });
+        return cities.Any(JobLocationCatalog.IsSerbiaRelated);
     }
 
     private static string? FormatLocation(IReadOnlyList<string> cities)
@@ -223,7 +212,7 @@ public sealed class JobertySource
         }
 
         var local = cities
-            .Where(city => !city.Contains("Bulgaria", StringComparison.OrdinalIgnoreCase))
+            .Where(JobLocationCatalog.IsSerbiaRelated)
             .Select(StripCountry)
             .Where(city => city.Length > 0)
             .Distinct(StringComparer.OrdinalIgnoreCase)

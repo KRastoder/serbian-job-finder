@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using SerbianJobFinder.Formatting;
 using SerbianJobFinder.Models;
 using SerbianJobFinder.Roles;
 
@@ -9,7 +10,7 @@ namespace SerbianJobFinder.Services;
 public sealed class JoobleSource
 {
     private const string ErrorMessage =
-        "Add a free Jooble API key to include Jooble results. See README.md.";
+        "Dodaj besplatan Jooble API ključ da uključiš Jooble rezultate. Vidi README.md.";
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;
@@ -67,13 +68,13 @@ public sealed class JoobleSource
                     (int)response.StatusCode,
                     body.Length > 300 ? body[..300] : body);
 
-                return SourceFetchResult.Empty(error: "Jooble rejected the request. Check the API key.");
+                return SourceFetchResult.Empty(error: "Jooble je odbio zahtev. Proveri API ključ.");
             }
 
             if (body.TrimStart().StartsWith('<'))
             {
                 return SourceFetchResult.Empty(
-                    error: "Jooble blocked the request (Cloudflare challenge).");
+                    error: "Jooble je blokirao zahtev (Cloudflare zaštita).");
             }
 
             var jobs = ParseJobs(body, role);
@@ -86,7 +87,7 @@ public sealed class JoobleSource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Jooble fetch failed");
-            return SourceFetchResult.Empty(error: "Jooble could not be reached right now.");
+            return SourceFetchResult.Empty(error: "Jooble trenutno nije dostupan.");
         }
     }
 
@@ -134,14 +135,14 @@ public sealed class JoobleSource
             {
                 Id = $"jooble:{StableId(link)}",
                 Title = title,
-                Company = string.IsNullOrWhiteSpace(company) ? "Company not listed" : company,
+                Company = string.IsNullOrWhiteSpace(company) ? JobDedupe.UnlistedCompany : company,
                 Location = string.IsNullOrWhiteSpace(location) ? null : location,
-                WorkMode = DetectWorkMode(location, snippet),
+                WorkMode = WorkModeCatalog.DetectFromText($"{location} {snippet}"),
                 Url = link,
                 SourceId = "jooble",
                 SourceLabel = "Jooble",
                 PostedAt = updated,
-                Salary = string.IsNullOrWhiteSpace(salary) ? null : salary,
+                Salary = SalaryFormatter.NormalizeOrRaw(salary),
                 Tags = [],
                 Seniority = SeniorityClassifier.Detect(title)
             });
@@ -153,28 +154,6 @@ public sealed class JoobleSource
         }
 
         return jobs;
-    }
-
-    private static string? DetectWorkMode(string location, string snippet)
-    {
-        var haystack = $"{location} {snippet}".ToLowerInvariant();
-
-        if (haystack.Contains("remote") || haystack.Contains("rad od kuce") || haystack.Contains("rad od kuće"))
-        {
-            return "Remote";
-        }
-
-        if (haystack.Contains("hybrid") || haystack.Contains("hibrid"))
-        {
-            return "Hybrid";
-        }
-
-        if (haystack.Contains("on-site") || haystack.Contains("on site") || haystack.Contains("na lokaciji"))
-        {
-            return "On-site";
-        }
-
-        return null;
     }
 
     private static string StableId(string link)

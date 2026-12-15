@@ -64,7 +64,7 @@ public sealed class WeWorkRemotelySource
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "We Work Remotely fetch failed");
-            return SourceFetchResult.Empty(error: "We Work Remotely could not be reached right now.");
+            return SourceFetchResult.Empty(error: "We Work Remotely trenutno nije dostupan.");
         }
     }
 
@@ -198,13 +198,13 @@ public sealed class WeWorkRemotelySource
 
         if (separator <= 0 || separator >= value.Length - 1)
         {
-            return ("Company not listed", value);
+            return (JobDedupe.UnlistedCompany, value);
         }
 
         var company = value[..separator].Trim();
         var title = value[(separator + 1)..].Trim();
 
-        return (company.Length > 0 ? company : "Company not listed",
+        return (company.Length > 0 ? company : JobDedupe.UnlistedCompany,
             title.Length > 0 ? title : value);
     }
 
