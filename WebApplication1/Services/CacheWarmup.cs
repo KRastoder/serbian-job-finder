@@ -28,16 +28,16 @@ public sealed class CacheWarmup : BackgroundService
             // Let the server finish binding and the static files settle first.
             await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
 
-            await WarmAsync(forceRefresh: false, stoppingToken);
+            await WarmAsync(stoppingToken);
             _logger.LogInformation("Warmup: every role is ready");
 
             using var timer = new PeriodicTimer(RefreshInterval);
 
-            // Keep the cache hot while the app runs. Each pass starts from the
-            // cached result, so visitors never wait for these refreshes.
+            // Keep the cache hot while the app runs. Visitors keep getting the
+            // cached snapshot while these refreshes rebuild it in the background.
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                await WarmAsync(forceRefresh: true, stoppingToken);
+                await WarmAsync(stoppingToken);
                 _logger.LogInformation("Warmup: refreshed every role");
             }
         }
@@ -52,7 +52,7 @@ public sealed class CacheWarmup : BackgroundService
         }
     }
 
-    private async Task WarmAsync(bool forceRefresh, CancellationToken stoppingToken)
+    private async Task WarmAsync(CancellationToken stoppingToken)
     {
         var roles = RoleCatalog.Roles
             .OrderByDescending(role => role.Id == "all")
@@ -62,12 +62,9 @@ public sealed class CacheWarmup : BackgroundService
         {
             try
             {
-                var result = await _search.SearchAsync(
-                    role,
-                    levels: null,
-                    days: 365,
-                    forceRefresh,
-                    stoppingToken);
+                // RefreshNowAsync awaits the rebuild, so each pass leaves every
+                // role snapshot warm before moving on to the next one.
+                var result = await _search.RefreshNowAsync(role, stoppingToken);
 
                 _logger.LogDebug(
                     "Warmup: {Count} jobs cached for {Role}",

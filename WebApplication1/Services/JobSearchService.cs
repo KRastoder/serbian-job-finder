@@ -23,6 +23,9 @@ public sealed class JobSearchService
     // polls every minute, so users see fresh data without waiting on it.
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan KeepFor = TimeSpan.FromMinutes(20);
+    // A board that just failed is retried after this cooldown, so one dead
+    // endpoint cannot stall every role rebuild against the same timeout.
+    private static readonly TimeSpan SourceFailureCooldown = TimeSpan.FromMinutes(2);
 
     private readonly HelloWorldSource _helloWorld;
     private readonly InfostudSource _infostud;
@@ -82,19 +85,37 @@ public sealed class JobSearchService
         days = Math.Clamp(days, 1, MaxAgeDays);
         var cacheKey = $"search:v3:{role.Id}";
 
-        if (!forceRefresh
-            && _cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
+        if (_cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
             && cached is not null)
         {
-            if (DateTimeOffset.UtcNow - cached.FetchedAt < FreshFor)
+            if (!forceRefresh && DateTimeOffset.UtcNow - cached.FetchedAt < FreshFor)
             {
+                if (IsRefreshing(role.Id))
+                {
+                    // A background refresh is still running from a previous
+                    // stale or manual refresh; keep polling clients informed.
+                    return Compose(cached, role, levels, days, cached: true, refreshing: true);
+                }
+
+                // Pick up a snapshot that may have just finished refreshing.
+                if (_cache.TryGetValue(cacheKey, out SearchSnapshot? latest) && latest is not null)
+                {
+                    cached = latest;
+                }
+
                 return Compose(cached, role, levels, days, cached: true, refreshing: false);
             }
 
-            // Stale-while-revalidate: return the previous snapshot immediately
-            // and let a single background task check the boards again.
+            // Stale-while-revalidate: return the cached snapshot immediately
+            // and let a single background task rebuild it. This also covers
+            // explicit refreshes, so a search never waits on slow boards.
             var refresh = StartRefresh(role, cacheKey);
             Observe(refresh);
+
+            if (refresh.IsCompletedSuccessfully)
+            {
+                return Compose(refresh.Result, role, levels, days, cached: false, refreshing: false);
+            }
 
             return Compose(
                 cached,
@@ -117,6 +138,24 @@ public sealed class JobSearchService
             throw;
         }
     }
+
+    /// <summary>
+    /// Rebuilds the role snapshot and waits for the result. Used by the
+    /// background warmup; HTTP requests use <see cref="SearchAsync"/> so they
+    /// never block on a refresh once a snapshot exists.
+    /// </summary>
+    public async Task<JobSearchResponse> RefreshNowAsync(JobRole role, CancellationToken cancellationToken)
+    {
+        var cacheKey = $"search:v3:{role.Id}";
+        var task = StartRefresh(role, cacheKey);
+        var snapshot = await task.WaitAsync(cancellationToken);
+        return Compose(snapshot, role, null, MaxAgeDays, cached: false, refreshing: false);
+    }
+
+    private bool IsRefreshing(string roleId) =>
+        _refreshes.TryGetValue(roleId, out var refresh)
+        && refresh.IsValueCreated
+        && !refresh.Value.IsCompleted;
 
     private Task<SearchSnapshot> StartRefresh(JobRole role, string cacheKey)
     {
@@ -150,61 +189,73 @@ public sealed class JobSearchService
         var started = Stopwatch.GetTimestamp();
 
         var helloWorldTask = SafeFetchAsync(
+            "helloworld",
             "HelloWorld",
             () => _helloWorld.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var infostudTask = SafeFetchAsync(
+            "infostud",
             "Infostud",
             () => _infostud.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var jobertyTask = SafeFetchAsync(
+            "joberty",
             "Joberty",
             () => _joberty.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var linkedInTask = SafeFetchAsync(
+            "linkedin",
             "LinkedIn",
             () => _linkedIn.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var joobleTask = SafeFetchAsync(
+            "jooble",
             "Jooble",
             () => _jooble.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var weWorkRemotelyTask = SafeFetchAsync(
+            "wwr",
             "We Work Remotely",
             () => _weWorkRemotely.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var remoteOkTask = SafeFetchAsync(
+            "remoteok",
             "Remote OK",
             () => _remoteOk.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var jobicyTask = SafeFetchAsync(
+            "jobicy",
             "Jobicy",
             () => _jobicy.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var mojPosaoTask = SafeFetchAsync(
+            "mojposao",
             "MojPosao",
             () => _mojPosao.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var bumeranTask = SafeFetchAsync(
+            "bumeran",
             "Bumeran",
             () => _bumeran.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var jobarTask = SafeFetchAsync(
+            "jobar",
             "Jobar",
             () => _jobar.FetchAsync(role, cancellationToken),
             cancellationToken);
 
         var posloviInfoTask = SafeFetchAsync(
+            "poslovinfo",
             "PosloviInfo",
             () => _posloviInfo.FetchAsync(role, cancellationToken),
             cancellationToken);
@@ -361,13 +412,47 @@ public sealed class JobSearchService
     }
 
     private async Task<SourceFetchResult> SafeFetchAsync(
+        string sourceId,
         string sourceName,
         Func<Task<SourceFetchResult>> fetch,
         CancellationToken cancellationToken)
     {
+        var failureKey = $"source-unavailable:v1:{sourceId}";
+
+        if (_cache.TryGetValue(failureKey, out SourceFetchResult? unavailable)
+            && unavailable is not null)
+        {
+            // The board failed recently; skip it until the cooldown expires
+            // instead of paying its timeout on every role rebuild.
+            return unavailable;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+
         try
         {
-            return await fetch();
+            var result = await fetch();
+            var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+
+            if (result.Enabled && result.Error is not null)
+            {
+                _cache.Set(failureKey, result, SourceFailureCooldown);
+                _logger.LogInformation(
+                    "{Source} unavailable in {Elapsed} ms: {Error}",
+                    sourceName,
+                    elapsed,
+                    result.Error);
+            }
+            else
+            {
+                _logger.LogDebug(
+                    "{Source} returned {Count} jobs in {Elapsed} ms",
+                    sourceName,
+                    result.Jobs.Count,
+                    elapsed);
+            }
+
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -376,7 +461,9 @@ public sealed class JobSearchService
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "{Source} failed unexpectedly", sourceName);
-            return SourceFetchResult.Empty(error: $"{sourceName} failed unexpectedly.");
+            var result = SourceFetchResult.Empty(error: $"{sourceName} failed unexpectedly.");
+            _cache.Set(failureKey, result, SourceFailureCooldown);
+            return result;
         }
     }
 

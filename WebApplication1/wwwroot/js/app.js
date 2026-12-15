@@ -1,6 +1,6 @@
 const AUTO_REFRESH_MS = 60_000;
-const REFRESH_FOLLOW_UP_MS = 7_000;
-const MAX_REFRESH_FOLLOW_UPS = 4;
+const REFRESH_FOLLOW_UP_MS = 2_000;
+const MAX_REFRESH_FOLLOW_UPS = 6;
 const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
 const DAY_OPTIONS = [1, 7, 14, 30, 365];
 
@@ -27,7 +27,11 @@ const SOURCES = [
   ["jooble", "Jooble"],
   ["wwr", "We Work Remotely"],
   ["remoteok", "Remote OK"],
-  ["jobicy", "Jobicy"]
+  ["jobicy", "Jobicy"],
+  ["mojposao", "MojPosao"],
+  ["bumeran", "Bumeran"],
+  ["jobar", "Jobar"],
+  ["poslovinfo", "PosloviInfo"]
 ];
 
 const THEME_COLORS = {
@@ -49,6 +53,7 @@ const state = {
   requestTrigger: "search",
   refreshing: false,
   refreshFollowUps: 0,
+  pendingUpdateToast: false,
   lastError: false,
   freshnessError: false,
   lastFetchedAt: null,
@@ -693,13 +698,23 @@ function renderResponse(data, context) {
   }
 
   if (newIds.size > 0) {
+    state.pendingUpdateToast = false;
     const message = `${newIds.size} new ${newIds.size === 1 ? "job" : "jobs"} just appeared.`;
     showToast(message);
     announce(message);
-  } else if (context.trigger === "update") {
+  } else if (state.pendingUpdateToast && !state.refreshing) {
+    // The manual update may have been answered from cache while a background
+    // refresh is still running; confirm once that refresh has finished.
+    state.pendingUpdateToast = false;
     const message = `You're up to date — ${data.jobs.length} ${data.jobs.length === 1 ? "role" : "roles"} checked.`;
     showToast(message);
     announce(message);
+  } else if (context.trigger === "update" && !state.refreshing) {
+    const message = `You're up to date — ${data.jobs.length} ${data.jobs.length === 1 ? "role" : "roles"} checked.`;
+    showToast(message);
+    announce(message);
+  } else if (context.trigger === "update") {
+    state.pendingUpdateToast = true;
   }
 
   scheduleAfterResponse(data);
@@ -766,6 +781,7 @@ async function runSearch(query, options = {}) {
 
   if (!silent) {
     state.refreshFollowUps = 0;
+    state.pendingUpdateToast = false;
   }
 
   if (!silent) {
@@ -833,17 +849,20 @@ async function runSearch(query, options = {}) {
     }
 
     if (silent && state.hasResults) {
+      state.pendingUpdateToast = false;
       state.freshnessError = true;
       elements.freshness.textContent = "Live update failed — retrying";
       showToast("Live update failed. Retrying in a minute.", "error");
       scheduleAuto(AUTO_REFRESH_MS);
     } else if (trigger === "update" && state.hasResults) {
+      state.pendingUpdateToast = false;
       state.freshnessError = true;
       elements.freshness.textContent = "Update failed — showing previous results";
       showToast("Could not fetch new results. Showing the last snapshot.", "error");
       announce("Update failed. Showing previous results.");
       scheduleAuto(AUTO_REFRESH_MS);
     } else {
+      state.pendingUpdateToast = false;
       renderError(error.message);
     }
   } finally {

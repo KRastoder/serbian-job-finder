@@ -106,7 +106,7 @@ public sealed class BumeranSource
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
 
             var client = _httpClientFactory.CreateClient("jobs");
             using var response = await client.GetAsync(
