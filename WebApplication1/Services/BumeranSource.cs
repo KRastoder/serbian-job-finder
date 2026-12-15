@@ -147,7 +147,11 @@ public sealed class BumeranSource
                     continue;
                 }
 
-                var url = TryAbsoluteUrl(href);
+                var url = "";
+                if (!TryAbsoluteUrl(href, out url))
+                {
+                    continue;
+                }
                 var company = Clean(card.QuerySelector("[class*='company'], [class*='employer']")?.TextContent);
                 var location = Clean(card.QuerySelector("[class*='location'], [class*='city'], [class*='region']")?.TextContent);
                 var salary = Clean(card.QuerySelector("[class*='salary']")?.TextContent);

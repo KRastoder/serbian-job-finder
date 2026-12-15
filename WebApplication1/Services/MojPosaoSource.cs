@@ -148,7 +148,11 @@ public sealed class MojPosaoSource
                     continue;
                 }
 
-                var url = TryAbsoluteUrl(href);
+                var url = "";
+                if (!TryAbsoluteUrl(href, out url))
+                {
+                    continue;
+                }
                 var company = Clean(card.QuerySelector("[class*='company'], [class*='employer']")?.TextContent);
                 var location = Clean(card.QuerySelector("[class*='location'], [class*='city']")?.TextContent);
                 var salary = Clean(card.QuerySelector("[class*='salary']")?.TextContent);
