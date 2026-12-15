@@ -51,6 +51,10 @@ builder.Services.AddSingleton<RemoteOkSource>();
 builder.Services.AddSingleton<WeWorkRemotelySource>();
 builder.Services.AddSingleton<JobicySource>();
 builder.Services.AddSingleton<JoobleSource>();
+builder.Services.AddSingleton<MojPosaoSource>();
+builder.Services.AddSingleton<BumeranSource>();
+builder.Services.AddSingleton<JobarSource>();
+builder.Services.AddSingleton<PosloviInfoSource>();
 builder.Services.AddSingleton<JobSearchService>();
 builder.Services.AddHostedService<CacheWarmup>();
 
