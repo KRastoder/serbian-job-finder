@@ -1,11 +1,11 @@
 # Serbian Job Finder
 
-One page, one click. Pick a role, choose the levels and how fresh the posting should be, then press **Find me a job!** — the page collects IT listings from HelloWorld, Infostud, Jooble (optional), We Work Remotely, Remote OK and Jobicy, with the posted date and a direct link on every card.
+One page, one click. Pick a role, choose the levels and how fresh the posting should be, then press **Find me a job!** — the page collects IT listings from the local Serbian boards first — Infostud, HelloWorld, Joberty and LinkedIn's Serbian jobs — then adds Jooble (optional), We Work Remotely, Remote OK and Jobicy. Every card has a posted date and a direct link to the original posting.
 
 - **Seniority filter** — intern, junior, medior and senior. Levels are read from the job title, with source hints where available; unknown titles default to medior.
 - **Freshness filter** — last 24 hours, week, 2 weeks, month or year. Default is the last month.
 - **Live results** — checks for new roles every minute while the tab is visible. The **Update** button forces an immediate refresh and keeps the current list on screen while it works.
-- **Light and dark appearance** — a quiet, Apple-inspired glass interface with no gradients. The choice is remembered and follows the system theme on a first visit.
+- **Light and dark appearance** — a flat editorial interface: ink rail, warm paper canvas and a lime signal, with no gradients. The choice is remembered and follows the system theme on a first visit.
 - **Fast filtering** — one 365-day snapshot is cached per role; level and date changes are applied locally, so they return instantly.
 - **Direct links and dates** — every listing includes the original posting URL, posted date, source, tags, and salary/deadline when the board exposes them. Remote OK data is used with attribution.
 
@@ -48,7 +48,7 @@ Jooble only allows access through its official API, which needs a free key.
 
    `JOOBLE_API_KEY` is accepted as well.
 
-Without a key the site still works with five live boards; the Jooble chip shows `off` and explains nothing in the main flow.
+Without a key the site still works with seven live sources; the Jooble chip shows `off` and stays out of the main flow.
 
 ## Sources
 
@@ -56,6 +56,8 @@ Without a key the site still works with five live boards; the Jooble chip shows 
 | --- | --- | --- |
 | [HelloWorld.rs](https://www.helloworld.rs) | Public IT category pages, newest first, plus the `JobPosting` JSON-LD on each listing | The posted date comes from `datePosted`; the deadline from `validThrough`. |
 | [Infostud](https://poslovi.infostud.com) | Public IT category pages (`categories=5`), reading the Next.js payload | Posted date comes from `onlineViewDate`; salary, tags and work mode are included. Shares listings with HelloWorld, so duplicates are merged. |
+| [Joberty](https://www.joberty.com/sr/IT-jobs) | Public job API (`backend.joberty.com/api/v1/jobs`) | IT-only Serbian community. The API exposes an application deadline, so the posted date is estimated from Joberty's 30-day listing window. Regional listings without a Serbian city are skipped. |
+| [LinkedIn](https://www.linkedin.com/jobs/search/?location=Serbia) | Public, logged-out guest job cards for Serbia using five broad queries | Posted dates, companies and Serbian locations are read from the cards. Requests are sequential, spaced out, cached for 30 minutes and filtered to Serbia-friendly or remote locations. |
 | [Jooble](https://jooble.org) | Official API (`POST https://jooble.org/api/{key}`) | Requires a free key. Never scraped. |
 | [We Work Remotely](https://weworkremotely.com) | Seven public category RSS feeds | Curated remote tech roles. Listings older than a year are dropped. |
 | [Remote OK](https://remoteok.com) | Public JSON API (`https://remoteok.com/api`) | Remote-only. Data used with attribution and a link back, as its API terms require. |
@@ -65,15 +67,15 @@ Remote jobs locked to a specific region (for example US-only, Canada-only or LAT
 
 ### Deduplication
 
-The same posting is often syndicated by more than one board. Jobs with the same title, company and posting date are treated as one card. When two sources both carry it, the preferred source wins:
+The same posting is often syndicated by more than one board. Jobs with the same title and company are treated as one card. When two sources both carry it, the freshest posted date wins; on a tie, the preferred source wins:
 
-`Infostud > HelloWorld > Jooble > We Work Remotely > Remote OK > Jobicy`
+`Infostud > HelloWorld > Joberty > LinkedIn > Jooble > We Work Remotely > Remote OK > Jobicy`
 
 ### Legal and etiquette
 
 - Every board is read through its public pages or public API at a light rate, and every response is cached. If a site changes its terms or asks you to stop, remove that source.
 - Jooble is only ever called through its official API with your own key.
-- LinkedIn is still excluded because it blocks automated access.
+- LinkedIn is read through its public, logged-out guest endpoint with five broad searches every 30 minutes. That is intended for personal, low-volume use; automated access is against LinkedIn's terms, so remove this source if that matters to you.
 - Every job links back to the original posting. The app stores nothing and republishes no full descriptions.
 
 ## Why there is no database (yet)
@@ -87,6 +89,8 @@ Instead the server uses short-lived in-memory caches:
 | HelloWorld category pages | 4 minutes | Keeps the board’s listing fresh without hammering it. |
 | HelloWorld individual job details | 12 hours | Posted dates do not change; this removes the slowest request. |
 | Infostud IT category | 5 minutes | One payload already contains dates, tags and work mode. |
+| Joberty API | 10 minutes | A small, local IT catalog that changes slowly. |
+| LinkedIn guest searches | 30 minutes | Five sequential, spaced-out queries shared by every role. |
 | We Work Remotely feeds | 10 minutes | Seven RSS requests are shared by every role. |
 | Remote OK API | 4 minutes | Same freshness window as the other boards. |
 | Jobicy API | 10 minutes | A larger remote catalog changes slowly. |
@@ -117,6 +121,8 @@ WebApplication1/
   Services/
     HelloWorldSource.cs         category pages + JSON-LD details
     InfostudSource.cs           IT category Next.js payload
+    JobertySource.cs            local IT job API
+    LinkedInSource.cs           public guest job cards for Serbia
     JoobleSource.cs             official Jooble API client
     WeWorkRemotelySource.cs     public RSS feeds
     RemoteOkSource.cs           Remote OK API client
@@ -126,14 +132,14 @@ WebApplication1/
   Models/JobModels.cs           API response models
   wwwroot/
     index.html                  page shell, job card template, skeleton template
-    css/app.css                 light/dark glass design, responsive rules
+    css/app.css                 light/dark editorial design, responsive rules
     js/app.js                   search, filters, theme, polling, update action
 ```
 
 ### API
 
 - `GET /api/roles` — available roles.
-- `GET /api/jobs?role=frontend` — combined, deduplicated, newest-first jobs. Unknown roles return `400`.
+- `GET /api/jobs?role=frontend` — combined, deduplicated, local-first jobs. Unknown roles return `400`.
 - `GET /api/jobs?role=backend&levels=junior,medior&days=7` — level and freshness filters.
 - `GET /api/jobs?role=frontend&refresh=true` — same, but bypass the combined per-role cache and rebuild from the source caches.
 
@@ -148,7 +154,7 @@ Query parameters:
 
 Invalid level values are ignored. Unknown `days` values fall back to 30. Use `refresh=true` (not `refresh=1`) — the boolean binder rejects `1`.
 
-The response includes `jobs`, per-source `sources`, `fetchedAt`, `cached` and `refreshing`. Responses are capped at 120 jobs after filtering and sorted newest first. When `cached` is true with `refreshing` true, the payload is the previous result while a background refresh is running. Source failures are reported per source instead of failing the whole search.
+The response includes `jobs`, per-source `sources`, `fetchedAt`, `cached` and `refreshing`. Responses are capped at 120 jobs after filtering: up to 85 local Serbian roles, then remote roles, each group newest first. When `cached` is true with `refreshing` true, the payload is the previous result while a background refresh is running. Source failures are reported per source instead of failing the whole search.
 
 Each job includes `seniority` (`intern`, `junior`, `medior` or `senior`), `postedAt`, `validThrough`, `sourceId`, `sourceLabel` and the original `url`.
 

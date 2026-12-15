@@ -4,9 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
-  <title>posao. — fresh IT jobs, one click</title>
-  <meta name="description" content="A clean, live IT job finder for Serbia and remote. Pick a role, seniority level and date range to see fresh HelloWorld, Infostud, Jooble, We Work Remotely, Remote OK and Jobicy listings with posted dates and direct apply links." />
-  <meta name="theme-color" content="#f5f5f7" id="theme-color" />
+  <title>posao. — the IT job index</title>
+  <meta name="description" content="A focused, live IT job index for Serbia and remote. Pick a role, level and date range to see fresh local listings from Infostud, HelloWorld, Joberty and LinkedIn, plus remote roles from Jooble, We Work Remotely, Remote OK and Jobicy — with posted dates and direct apply links." />
+  <meta name="theme-color" content="#f2f0eb" id="theme-color" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <script>
     (function () {
@@ -25,120 +25,102 @@
   <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>
-  <div class="ambient" aria-hidden="true">
-    <span class="ambient-a"></span>
-    <span class="ambient-b"></span>
-    <span class="ambient-c"></span>
-  </div>
-  <div class="grain" aria-hidden="true"></div>
+  <div class="app">
+    <aside class="rail finder">
+      <div class="rail-head">
+        <div class="rail-top">
+          <a class="brand" href="/" aria-label="posao. home">
+            <span class="brand-mark" aria-hidden="true">
+              <span></span><span></span><span></span><span></span>
+            </span>
+            <span class="brand-name">posao<span class="brand-dot">.</span></span>
+          </a>
+          <div class="top-actions">
+            <span class="live-pill"><span class="live-dot" aria-hidden="true"></span>Live</span>
+            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark appearance" title="Switch to dark appearance">
+              <svg class="icon icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+                <path d="M20.5 14.2A8.8 8.8 0 0 1 9.8 3.5a8.8 8.8 0 1 0 10.7 10.7Z" fill="currentColor" />
+              </svg>
+              <svg class="icon icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.1" />
+                <path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5 17 7M7 17l-1.5 1.5" />
+              </svg>
+            </button>
+          </div>
+        </div>
 
-  <header class="site-header">
-    <div class="header-inner">
-      <a class="brand" href="/" aria-label="posao. home">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span class="brand-text">posao<span class="brand-dot">.</span></span>
-      </a>
-      <div class="top-actions">
-        <span class="live-pill"><span class="live-dot" aria-hidden="true"></span> Live</span>
-        <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Switch to dark appearance" title="Switch to dark appearance">
-          <svg class="icon icon-moon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-            <path d="M20.5 14.2A8.8 8.8 0 0 1 9.8 3.5a8.8 8.8 0 1 0 10.7 10.7Z" fill="currentColor" />
-          </svg>
-          <svg class="icon icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4.1" />
-            <path d="M12 2.8v2.1M12 19.1v2.1M2.8 12h2.1M19.1 12h2.1M5.5 5.5l1.5 1.5M17 17l1.5 1.5M18.5 5.5 17 7M7 17l-1.5 1.5" />
-          </svg>
-        </button>
+        <p class="rail-eyebrow">IT jobs · Serbia + remote</p>
+        <h1 class="rail-title">Find your <em>next</em> role.</h1>
+        <p class="rail-lede">Local Serbian boards first, then the remote roles that actually hire here. Filter by level and recency, then go straight to the original posting.</p>
       </div>
-    </div>
-  </header>
-
-  <main class="shell">
-    <section class="hero">
-      <p class="hero-eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span> IT jobs · Serbia + remote</p>
-      <h1>Your next role.<br /><span class="accent">Already here.</span></h1>
-      <p class="lede">Fresh roles from the boards that matter, filtered by level and recency. Posted dates and direct application links on every listing.</p>
-      <p class="hero-meta">
-        <span>5 live boards</span><span class="meta-sep" aria-hidden="true">·</span>
-        <span>Updated every minute</span><span class="meta-sep" aria-hidden="true">·</span>
-        <span>No account needed</span>
-      </p>
-    </section>
-
-    <section class="finder" aria-labelledby="search-heading">
-      <h2 id="search-heading" class="sr-only">Search jobs</h2>
 
       <form id="search-form" class="finder-form">
-        <div class="finder-query">
-          <div class="role-field">
-            <label for="role" class="field-label">I'm looking for</label>
-            <div class="select-wrap">
-              <select id="role" name="role" autocomplete="off">
-                <option value="all">All IT jobs</option>
-                <option value="full-stack">Full Stack Developer</option>
-                <option value="frontend">Frontend Developer</option>
-                <option value="backend">Backend Developer</option>
-                <option value="mobile">Mobile Developer</option>
-                <option value="devops">DevOps / SRE</option>
-                <option value="qa">QA / Testing</option>
-                <option value="data">Data / AI / ML</option>
-                <option value="security">Security</option>
-                <option value="design">UX / UI Design</option>
-                <option value="product">Product / Project Management</option>
-              </select>
-              <span class="select-arrow" aria-hidden="true">
-                <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
-                  <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </span>
-            </div>
-          </div>
-
-          <button type="submit" id="search-button" class="search-button">
-            <span class="search-button-label">Find me a job!</span>
-            <span class="search-button-icon" aria-hidden="true">
-              <svg class="arrow-icon" viewBox="0 0 18 18" width="17" height="17" fill="none">
-                <path d="M3.5 9h11M10 4.5 14.5 9 10 13.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+        <div class="field">
+          <label for="role" class="field-label">I'm looking for</label>
+          <div class="select-wrap">
+            <select id="role" name="role" autocomplete="off">
+              <option value="all">All IT jobs</option>
+              <option value="full-stack">Full Stack Developer</option>
+              <option value="frontend">Frontend Developer</option>
+              <option value="backend">Backend Developer</option>
+              <option value="mobile">Mobile Developer</option>
+              <option value="devops">DevOps / SRE</option>
+              <option value="qa">QA / Testing</option>
+              <option value="data">Data / AI / ML</option>
+              <option value="security">Security</option>
+              <option value="design">UX / UI Design</option>
+              <option value="product">Product / Project Management</option>
+            </select>
+            <span class="select-arrow" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none">
+                <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
-              <span class="button-spinner"></span>
             </span>
-          </button>
-        </div>
-
-        <div class="finder-filters">
-          <div class="filter-block" role="group" aria-labelledby="level-label">
-            <span class="filter-label" id="level-label">Level</span>
-            <div class="pill-group" id="level-filters">
-              <label class="check-pill">
-                <input type="checkbox" name="level" value="intern" checked />
-                <span>Intern</span>
-              </label>
-              <label class="check-pill">
-                <input type="checkbox" name="level" value="junior" checked />
-                <span>Junior</span>
-              </label>
-              <label class="check-pill">
-                <input type="checkbox" name="level" value="medior" checked />
-                <span>Medior</span>
-              </label>
-              <label class="check-pill">
-                <input type="checkbox" name="level" value="senior" checked />
-                <span>Senior</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="filter-block" role="radiogroup" aria-labelledby="days-label">
-            <span class="filter-label" id="days-label">Posted</span>
-            <div class="segmented" id="days-filters">
-              <label><input type="radio" name="days" value="1" /><span>24h</span></label>
-              <label><input type="radio" name="days" value="7" /><span>Week</span></label>
-              <label><input type="radio" name="days" value="14" /><span>2 weeks</span></label>
-              <label><input type="radio" name="days" value="30" checked /><span>Month</span></label>
-              <label><input type="radio" name="days" value="365" /><span>Year</span></label>
-            </div>
           </div>
         </div>
+
+        <div class="field">
+          <span class="field-label" id="level-label">Level</span>
+          <div class="pill-group" id="level-filters" role="group" aria-labelledby="level-label">
+            <label class="check-pill">
+              <input type="checkbox" name="level" value="intern" checked />
+              <span>Intern</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" name="level" value="junior" checked />
+              <span>Junior</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" name="level" value="medior" checked />
+              <span>Medior</span>
+            </label>
+            <label class="check-pill">
+              <input type="checkbox" name="level" value="senior" checked />
+              <span>Senior</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="field-label" id="days-label">Posted within</span>
+          <div class="segmented" id="days-filters" role="radiogroup" aria-labelledby="days-label">
+            <label><input type="radio" name="days" value="1" /><span>24h</span></label>
+            <label><input type="radio" name="days" value="7" /><span>Week</span></label>
+            <label><input type="radio" name="days" value="14" /><span>2 weeks</span></label>
+            <label><input type="radio" name="days" value="30" checked /><span>Month</span></label>
+            <label><input type="radio" name="days" value="365" /><span>Year</span></label>
+          </div>
+        </div>
+
+        <button type="submit" id="search-button" class="search-button">
+          <span class="search-button-label">Find me a job!</span>
+          <span class="search-button-icon" aria-hidden="true">
+            <svg class="arrow-icon" viewBox="0 0 18 18" width="17" height="17" fill="none">
+              <path d="M3.5 9h11M10 4.5 14.5 9 10 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span class="button-spinner"></span>
+          </span>
+        </button>
       </form>
 
       <div class="finder-foot">
@@ -146,52 +128,57 @@
           <span class="state-dot" aria-hidden="true"></span>
           <span id="search-state">Ready when you are</span>
         </p>
-        <span class="finder-note">Auto-refreshes every minute</span>
+        <p class="finder-note">Auto-checks every minute</p>
       </div>
 
       <div class="search-progress" id="progress" aria-hidden="true"><span></span></div>
-    </section>
+    </aside>
 
-    <section class="results" aria-labelledby="results-heading">
-      <div class="results-head" id="results-head" hidden>
-        <div class="results-heading">
-          <p class="results-kicker" id="results-kicker">Fresh roles</p>
-          <h2 id="results-heading" class="results-title">All IT jobs</h2>
-          <p class="results-sub" id="results-sub"></p>
+    <div class="main">
+      <main class="feed">
+        <section class="results" aria-labelledby="results-heading">
+          <div class="results-head" id="results-head" hidden>
+            <div class="results-row">
+              <div class="results-heading">
+                <p class="results-kicker" id="results-kicker">Fresh roles</p>
+                <h2 id="results-heading" class="results-title">All IT jobs</h2>
+                <p class="results-sub" id="results-sub"></p>
+              </div>
+              <div class="results-side">
+                <button type="button" id="update-button" class="update-button" title="Fetch the newest listings" disabled>
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M20 11a8 8 0 0 0-14.6-3.7L4 9" />
+                    <path d="M4 4.5V9h4.5" />
+                    <path d="M4 13a8 8 0 0 0 14.6 3.7L20 15" />
+                    <path d="M20 19.5V15h-4.5" />
+                  </svg>
+                  <span class="update-button-label">Update</span>
+                </button>
+                <p class="sync-line"><span class="sync-dot" aria-hidden="true"></span><span id="freshness">Preparing the boards…</span></p>
+              </div>
+            </div>
+
+            <div class="source-chips" id="source-chips" aria-label="Job sources"></div>
+          </div>
+
+          <p class="source-note" id="source-note" hidden></p>
+          <div id="status" class="status" role="status" aria-live="polite"></div>
+          <div id="jobs" class="job-list"></div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <div class="footer-top">
+          <p class="footer-mark">posao<span>.</span></p>
+          <p class="footer-copy">Local Serbian boards first. Global feeds filtered to roles you can do from here.<br />Every listing links to the original posting.</p>
         </div>
-        <div class="results-side">
-          <button type="button" id="update-button" class="update-button" title="Fetch the newest listings" disabled>
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M20 11a8 8 0 0 0-14.6-3.7L4 9" />
-              <path d="M4 4.5V9h4.5" />
-              <path d="M4 13a8 8 0 0 0 14.6 3.7L20 15" />
-              <path d="M20 19.5V15h-4.5" />
-            </svg>
-            <span class="update-button-label">Update</span>
-          </button>
-          <p class="sync-line"><span class="sync-dot" aria-hidden="true"></span><span id="freshness">Preparing the boards…</span></p>
+        <div class="footer-bottom">
+          <p class="footer-links">Sources: <a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://www.joberty.com/sr/IT-jobs" target="_blank" rel="noopener">Joberty</a>, <a href="https://www.linkedin.com/jobs/search/?location=Serbia" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> and <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a>.</p>
+          <p class="footer-fine">Public pages and APIs, lightly cached. Remote OK data used with attribution. No account, no database.</p>
         </div>
-        <div class="source-chips" id="source-chips" aria-label="Job sources"></div>
-      </div>
-
-      <p class="source-note" id="source-note" hidden></p>
-      <div id="status" class="status" role="status" aria-live="polite"></div>
-      <div id="jobs" class="job-list"></div>
-    </section>
-  </main>
-
-  <footer class="footer">
-    <div class="footer-inner">
-      <div>
-        <p class="footer-mark">posao<span>.</span></p>
-        <p>Live IT roles for Serbia and remote.<br />Every listing links to the original posting.</p>
-      </div>
-      <div class="footer-meta">
-        <p>Sources: <a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> and <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a></p>
-        <p class="fine">Public pages and APIs, lightly cached. Remote OK data used with attribution.</p>
-      </div>
+      </footer>
     </div>
-  </footer>
+  </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="sr-only" id="sr-status" aria-live="polite"></div>

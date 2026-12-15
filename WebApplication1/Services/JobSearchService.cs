@@ -13,6 +13,10 @@ public sealed class JobSearchService
     private const int MaxAgeDays = 365;
     private const int MaxSnapshotJobs = 500;
     private const int MaxResponseJobs = 120;
+    private const int LocalResponseJobs = 85;
+
+    private static readonly HashSet<string> LocalSourceIds =
+        new(StringComparer.Ordinal) { "infostud", "helloworld", "joberty", "linkedin" };
 
     // A snapshot is "fresh" for two minutes. After that it is still served
     // instantly while a background refresh checks the boards again. The client
@@ -22,6 +26,8 @@ public sealed class JobSearchService
 
     private readonly HelloWorldSource _helloWorld;
     private readonly InfostudSource _infostud;
+    private readonly JobertySource _joberty;
+    private readonly LinkedInSource _linkedIn;
     private readonly JoobleSource _jooble;
     private readonly WeWorkRemotelySource _weWorkRemotely;
     private readonly RemoteOkSource _remoteOk;
@@ -33,6 +39,8 @@ public sealed class JobSearchService
     public JobSearchService(
         HelloWorldSource helloWorld,
         InfostudSource infostud,
+        JobertySource joberty,
+        LinkedInSource linkedIn,
         JoobleSource jooble,
         WeWorkRemotelySource weWorkRemotely,
         RemoteOkSource remoteOk,
@@ -42,6 +50,8 @@ public sealed class JobSearchService
     {
         _helloWorld = helloWorld;
         _infostud = infostud;
+        _joberty = joberty;
+        _linkedIn = linkedIn;
         _jooble = jooble;
         _weWorkRemotely = weWorkRemotely;
         _remoteOk = remoteOk;
@@ -137,6 +147,16 @@ public sealed class JobSearchService
             () => _infostud.FetchAsync(role, cancellationToken),
             cancellationToken);
 
+        var jobertyTask = SafeFetchAsync(
+            "Joberty",
+            () => _joberty.FetchAsync(role, cancellationToken),
+            cancellationToken);
+
+        var linkedInTask = SafeFetchAsync(
+            "LinkedIn",
+            () => _linkedIn.FetchAsync(role, cancellationToken),
+            cancellationToken);
+
         var joobleTask = SafeFetchAsync(
             "Jooble",
             () => _jooble.FetchAsync(role, cancellationToken),
@@ -160,6 +180,8 @@ public sealed class JobSearchService
         var results = await Task.WhenAll(
             helloWorldTask,
             infostudTask,
+            jobertyTask,
+            linkedInTask,
             joobleTask,
             weWorkRemotelyTask,
             remoteOkTask,
@@ -169,10 +191,12 @@ public sealed class JobSearchService
         {
             ("helloworld", "HelloWorld", results[0]),
             ("infostud", "Infostud", results[1]),
-            ("jooble", "Jooble", results[2]),
-            ("wwr", "We Work Remotely", results[3]),
-            ("remoteok", "Remote OK", results[4]),
-            ("jobicy", "Jobicy", results[5])
+            ("joberty", "Joberty", results[2]),
+            ("linkedin", "LinkedIn", results[3]),
+            ("jooble", "Jooble", results[4]),
+            ("wwr", "We Work Remotely", results[5]),
+            ("remoteok", "Remote OK", results[6]),
+            ("jobicy", "Jobicy", results[7])
         };
 
         var cutoff = DateTimeOffset.UtcNow.AddDays(-MaxAgeDays);
@@ -183,12 +207,16 @@ public sealed class JobSearchService
             // Every card promises a posted date. Listings without one, and
             // listings older than a year, are not useful here.
             .Where(job => job.PostedAt is { } postedAt && postedAt >= cutoff)
+            // General boards occasionally slip a non-technical role into
+            // their IT category; the title must still look like a tech role.
+            .Where(job => TechRelevance.IsTech(job.Title))
             .GroupBy(DedupKey, StringComparer.Ordinal)
             .Select(group => group
-                .OrderByDescending(job => job.PostedAt.HasValue)
+                .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
                 .ThenByDescending(SourcePriority)
                 .First())
-            .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+            .OrderByDescending(job => IsLocalSource(job.SourceId))
+            .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
             .ThenByDescending(job => job.ValidThrough ?? DateTimeOffset.MinValue)
             .Take(MaxSnapshotJobs)
             .Select(job => job with
@@ -205,7 +233,7 @@ public sealed class JobSearchService
         var snapshot = new SearchSnapshot(jobs, sources, now);
 
         _logger.LogInformation(
-            "Search {Role}: {Count} jobs cached in {Elapsed} ms (HelloWorld {HelloWorld}, Infostud {Infostud}, Jooble {Jooble}, WWR {Wwr}, RemoteOK {RemoteOk}, Jobicy {Jobicy})",
+            "Search {Role}: {Count} jobs cached in {Elapsed} ms (HelloWorld {HelloWorld}, Infostud {Infostud}, Joberty {Joberty}, LinkedIn {LinkedIn}, Jooble {Jooble}, WWR {Wwr}, RemoteOK {RemoteOk}, Jobicy {Jobicy})",
             role.Id,
             jobs.Count,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
@@ -214,7 +242,9 @@ public sealed class JobSearchService
             results[2].Jobs.Count,
             results[3].Jobs.Count,
             results[4].Jobs.Count,
-            results[5].Jobs.Count);
+            results[5].Jobs.Count,
+            results[6].Jobs.Count,
+            results[7].Jobs.Count);
 
         return snapshot;
     }
@@ -229,11 +259,27 @@ public sealed class JobSearchService
     {
         var cutoff = DateTimeOffset.UtcNow.AddDays(-days);
 
-        var jobs = snapshot.Jobs
+        var filtered = snapshot.Jobs
             .Where(job => job.PostedAt is { } postedAt && postedAt >= cutoff)
             .Where(job => levels is null || levels.Contains(job.Seniority))
-            .Take(MaxResponseJobs)
             .ToList();
+
+        // Local Serbian boards get the first 85 slots. Remote roles fill the
+        // rest, so the page stays local-first without hiding remote work when
+        // there are only a handful of local matches.
+        var local = filtered
+            .Where(job => IsLocalSource(job.SourceId))
+            .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+            .Take(LocalResponseJobs)
+            .ToList();
+
+        var remote = filtered
+            .Where(job => !IsLocalSource(job.SourceId))
+            .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+            .Take(MaxResponseJobs - local.Count)
+            .ToList();
+
+        var jobs = local.Concat(remote).ToList();
 
         var sources = snapshot.Sources
             .Select(source => source with
@@ -298,10 +344,15 @@ public sealed class JobSearchService
         return new JobSourceStatus(id, label, ok, result.Enabled, 0, result.Error);
     }
 
+    private static bool IsLocalSource(string sourceId) =>
+        LocalSourceIds.Contains(sourceId);
+
     private static int SourcePriority(JobPosting job) => job.SourceId switch
     {
-        "infostud" => 6,
-        "helloworld" => 5,
+        "infostud" => 8,
+        "helloworld" => 7,
+        "joberty" => 6,
+        "linkedin" => 5,
         "jooble" => 4,
         "wwr" => 3,
         "remoteok" => 2,
@@ -312,12 +363,9 @@ public sealed class JobSearchService
     private static string DedupKey(JobPosting job)
     {
         // The same posting is syndicated across boards with different
-        // location/work-mode formatting. Treat a matching title, company and
-        // posting date as one role.
-        var postedDate = job.PostedAt?.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-            ?? string.Empty;
-
-        return $"{NormalizeKey(job.Title)}|{NormalizeKey(job.Company)}|{postedDate}";
+        // location/work-mode formatting. Treat a matching title and company as
+        // one role; the freshest posting wins, then the preferred source.
+        return $"{NormalizeKey(job.Title)}|{NormalizeKey(job.Company)}";
     }
 
     private static string NormalizeKey(string? value)

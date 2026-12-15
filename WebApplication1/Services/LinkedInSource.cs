@@ -1,0 +1,369 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using AngleSharp.Dom;
+using AngleSharp.Html.Parser;
+using Microsoft.Extensions.Caching.Memory;
+using SerbianJobFinder.Models;
+using SerbianJobFinder.Roles;
+
+namespace SerbianJobFinder.Services;
+
+/// <summary>
+/// Reads LinkedIn's public guest job cards for Serbia. The guest endpoint
+/// returns the same cards the logged-out jobs page shows, including the posted
+/// date, without requiring an account. Requests are sequential and cached so a
+/// personal, low-volume search does not look like a crawler.
+/// </summary>
+public sealed class LinkedInSource
+{
+    private const string SearchUrl =
+        "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search";
+
+    // Five broad queries cover development, infrastructure, data, design and
+    // product roles without asking LinkedIn for a separate search per role.
+    private static readonly string[] Queries =
+    [
+        "developer",
+        "engineer",
+        "data",
+        "designer",
+        "manager"
+    ];
+
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
+    private static readonly SemaphoreSlim Gate = new(1);
+
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IMemoryCache _cache;
+    private readonly ILogger<LinkedInSource> _logger;
+
+    public LinkedInSource(
+        IHttpClientFactory httpClientFactory,
+        IMemoryCache cache,
+        ILogger<LinkedInSource> logger)
+    {
+        _httpClientFactory = httpClientFactory;
+        _cache = cache;
+        _logger = logger;
+    }
+
+    public async Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var allJobs = await GetAllJobsAsync(cancellationToken);
+
+            var jobs = allJobs
+                .Where(job => TechRelevance.IsTech(job.Title))
+                .Where(job => role.Matches(job.Title))
+                .Select(Map)
+                .ToList();
+
+            return new SourceFetchResult(jobs);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "LinkedIn fetch failed");
+            return SourceFetchResult.Empty(error: "LinkedIn could not be reached right now.");
+        }
+    }
+
+    private async Task<List<LinkedInJob>> GetAllJobsAsync(CancellationToken cancellationToken)
+    {
+        const string cacheKey = "linkedin:jobs:v1";
+
+        if (_cache.TryGetValue(cacheKey, out List<LinkedInJob>? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        await Gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            if (_cache.TryGetValue(cacheKey, out cached) && cached is not null)
+            {
+                return cached;
+            }
+
+            var jobs = new List<LinkedInJob>();
+            var loaded = 0;
+
+            for (var index = 0; index < Queries.Length; index += 1)
+            {
+                var result = await LoadQueryAsync(Queries[index], cancellationToken);
+
+                if (result.Loaded)
+                {
+                    loaded += 1;
+                    jobs.AddRange(result.Jobs);
+                }
+
+                if (index < Queries.Length - 1)
+                {
+                    // Space the guest searches out; LinkedIn rate-limits bursts.
+                    await Task.Delay(900, cancellationToken);
+                }
+            }
+
+            if (loaded == 0)
+            {
+                throw new InvalidOperationException("LinkedIn returned no guest job cards.");
+            }
+
+            var cutoff = DateTimeOffset.UtcNow.AddDays(-32);
+
+            var combined = jobs
+                .Where(job => job.PostedAt >= cutoff)
+                .GroupBy(job => job.Id, StringComparer.Ordinal)
+                .Select(group => group.First())
+                .OrderByDescending(job => job.PostedAt)
+                .ToList();
+
+            _cache.Set(cacheKey, combined, CacheTtl);
+            return combined;
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    private async Task<QueryResult> LoadQueryAsync(string query, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+
+            var url = $"{SearchUrl}?keywords={Uri.EscapeDataString(query)}"
+                + "&location=Serbia&f_TPR=r2592000&start=0";
+
+            var client = _httpClientFactory.CreateClient("jobs");
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Referrer = new Uri("https://www.linkedin.com/jobs/search/?location=Serbia");
+
+            using var response = await client.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogInformation(
+                    "LinkedIn query {Query} returned HTTP {Status}",
+                    query,
+                    (int)response.StatusCode);
+                return new QueryResult([], false);
+            }
+
+            var html = await response.Content.ReadAsStringAsync(timeout.Token);
+            var jobs = ParseCards(html);
+
+            if (jobs.Count == 0)
+            {
+                _logger.LogInformation("LinkedIn query {Query} returned no guest cards", query);
+            }
+
+            return new QueryResult(jobs, jobs.Count > 0);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "LinkedIn query {Query} failed", query);
+            return new QueryResult([], false);
+        }
+    }
+
+    private static List<LinkedInJob> ParseCards(string html)
+    {
+        var document = new HtmlParser().ParseDocument(html);
+        var jobs = new List<LinkedInJob>();
+
+        foreach (var card in document.QuerySelectorAll("li"))
+        {
+            var titleElement = card.QuerySelector(".base-search-card__title");
+
+            if (titleElement is null)
+            {
+                continue;
+            }
+
+            var title = Clean(titleElement.TextContent);
+
+            if (title.Length == 0)
+            {
+                continue;
+            }
+
+            var link = card.QuerySelector("a.base-card__full-link")
+                ?? card.QuerySelector("a[href*='/jobs/view/']");
+
+            if (!TryCleanUrl(link?.GetAttribute("href"), out var url))
+            {
+                continue;
+            }
+
+            var company = Clean(
+                card.QuerySelector(".base-search-card__subtitle")?.TextContent);
+
+            var location = Clean(
+                card.QuerySelector(".job-search-card__location")?.TextContent);
+
+            if (!IsSerbiaRelevant(location))
+            {
+                continue;
+            }
+
+            var postedAt = ParseDate(
+                card.QuerySelector("time[datetime]")?.GetAttribute("datetime"));
+
+            if (postedAt is null)
+            {
+                continue;
+            }
+
+            var urn = card.QuerySelector("[data-entity-urn]")?.GetAttribute("data-entity-urn");
+            var id = ExtractPostingId(urn) ?? StableId(url);
+
+            jobs.Add(new LinkedInJob(
+                id,
+                title,
+                company.Length > 0 ? company : "Company not listed",
+                location.Length > 0 ? location : "Serbia",
+                WorkMode(location),
+                url,
+                postedAt.Value));
+        }
+
+        return jobs
+            .GroupBy(job => job.Id)
+            .Select(group => group.First())
+            .ToList();
+    }
+
+    private static JobPosting Map(LinkedInJob job)
+    {
+        return new JobPosting
+        {
+            Id = $"linkedin:{job.Id}",
+            Title = job.Title,
+            Company = job.Company,
+            Location = job.Location,
+            WorkMode = job.WorkMode,
+            Url = job.Url,
+            SourceId = "linkedin",
+            SourceLabel = "LinkedIn",
+            PostedAt = job.PostedAt,
+            Seniority = SeniorityClassifier.Detect(job.Title)
+        };
+    }
+
+    private static bool IsSerbiaRelevant(string location)
+    {
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            return true;
+        }
+
+        var normalized = location.ToLowerInvariant();
+
+        return normalized.Contains("serbia")
+            || normalized.Contains("srbija")
+            || normalized.Contains("remote")
+            || normalized.Contains("beograd")
+            || normalized.Contains("belgrade")
+            || normalized.Contains("novi sad")
+            || normalized.Contains("kragujevac")
+            || normalized.Contains("subotica")
+            || normalized.Contains("nis")
+            || normalized.Contains("niš");
+    }
+
+    private static string? WorkMode(string location)
+    {
+        return location.Contains("remote", StringComparison.OrdinalIgnoreCase)
+            ? "Remote"
+            : null;
+    }
+
+    private static bool TryCleanUrl(string? value, out string url)
+    {
+        url = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(value)
+            || !Uri.TryCreate(value, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || !uri.Host.EndsWith("linkedin.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        url = uri.GetLeftPart(UriPartial.Path);
+        return true;
+    }
+
+    private static string? ExtractPostingId(string? urn)
+    {
+        if (string.IsNullOrWhiteSpace(urn))
+        {
+            return null;
+        }
+
+        var separator = urn.LastIndexOf(':');
+
+        if (separator < 0 || separator >= urn.Length - 1)
+        {
+            return null;
+        }
+
+        var value = urn[(separator + 1)..];
+
+        return value.All(char.IsDigit) ? value : null;
+    }
+
+    private static string StableId(string url)
+    {
+        return Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes(url)))[..16]
+            .ToLowerInvariant();
+    }
+
+    private static DateTimeOffset? ParseDate(string? value)
+    {
+        return DateTimeOffset.TryParse(
+            value,
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private static string Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : Regex.Replace(value, @"\s+", " ").Trim();
+
+    private sealed record LinkedInJob(
+        string Id,
+        string Title,
+        string Company,
+        string Location,
+        string? WorkMode,
+        string Url,
+        DateTimeOffset PostedAt);
+
+    private sealed record QueryResult(
+        IReadOnlyList<LinkedInJob> Jobs,
+        bool Loaded);
+}

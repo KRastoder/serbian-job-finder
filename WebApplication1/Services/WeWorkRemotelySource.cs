@@ -50,6 +50,8 @@ public sealed class WeWorkRemotelySource
 
             var jobs = allJobs
                 .Where(job => role.Matches(job.Title))
+                .OrderByDescending(job => job.PostedAt)
+                .Take(60)
                 .Select(Map)
                 .ToList();
 

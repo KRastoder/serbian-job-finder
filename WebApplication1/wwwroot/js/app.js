@@ -22,6 +22,8 @@ const DAY_LABELS = {
 const SOURCES = [
   ["helloworld", "HelloWorld"],
   ["infostud", "Infostud"],
+  ["joberty", "Joberty"],
+  ["linkedin", "LinkedIn"],
   ["jooble", "Jooble"],
   ["wwr", "We Work Remotely"],
   ["remoteok", "Remote OK"],
@@ -29,8 +31,8 @@ const SOURCES = [
 ];
 
 const THEME_COLORS = {
-  light: "#f5f5f7",
-  dark: "#000000"
+  light: "#f2f0eb",
+  dark: "#0f0e0d"
 };
 
 const state = {

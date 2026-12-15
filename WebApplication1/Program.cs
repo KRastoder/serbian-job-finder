@@ -45,6 +45,8 @@ builder.Services
 
 builder.Services.AddSingleton<HelloWorldSource>();
 builder.Services.AddSingleton<InfostudSource>();
+builder.Services.AddSingleton<JobertySource>();
+builder.Services.AddSingleton<LinkedInSource>();
 builder.Services.AddSingleton<RemoteOkSource>();
 builder.Services.AddSingleton<WeWorkRemotelySource>();
 builder.Services.AddSingleton<JobicySource>();
