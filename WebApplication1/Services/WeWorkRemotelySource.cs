@@ -144,7 +144,24 @@ public sealed class WeWorkRemotelySource
                     continue;
                 }
 
-                var (company, title) = SplitTitle(rawTitle);
+                var (company, jobTitle) = SplitTitle(rawTitle);
+                var (title, titleRegion) = RemoteTitleRegion.Extract(jobTitle);
+
+                if (titleRegion is not null)
+                {
+                    if (!RemoteLocation.IsRelevant(titleRegion))
+                    {
+                        continue;
+                    }
+
+                    // The title region is more precise than a worldwide feed
+                    // region; keep an explicit regional feed region otherwise.
+                    if (region.Length == 0 || RemoteLocation.Classify(region) == RemoteEligibility.Worldwide)
+                    {
+                        region = titleRegion;
+                    }
+                }
+
                 var tags = new List<string>();
 
                 if (category.Length > 0)

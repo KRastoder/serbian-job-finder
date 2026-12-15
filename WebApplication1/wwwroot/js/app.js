@@ -5,6 +5,7 @@ const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
 const DAY_OPTIONS = [1, 7, 14, 30, 365];
 const LOCATION_IDS = ["sve", "beograd", "novi-sad", "nis", "kragujevac", "remote", "inostranstvo"];
 const WORK_IDS = ["sve", "remote", "hybrid", "onsite"];
+const RENDER_CHUNK = 60;
 
 const LEVEL_LABELS = {
   intern: "Praksa",
@@ -80,6 +81,9 @@ const state = {
   queryKey: null,
   signature: "",
   jobIds: new Set(),
+  visibleJobs: [],
+  renderedCount: 0,
+  freshIds: new Set(),
   hasResults: false,
   loading: false,
   silentRequest: false,
@@ -115,6 +119,8 @@ const elements = {
   sourceNote: document.querySelector("#source-note"),
   status: document.querySelector("#status"),
   jobs: document.querySelector("#jobs"),
+  loadMoreWrap: document.querySelector("#load-more-wrap"),
+  loadMore: document.querySelector("#load-more"),
   freshness: document.querySelector("#freshness"),
   syncLine: document.querySelector(".sync-line"),
   updateButton: document.querySelector("#update-button"),
@@ -338,6 +344,13 @@ function positionsLabel(count) {
   return `${count} ${pluralSr(count, { one: "pozicija", few: "pozicije", many: "pozicija" })}`;
 }
 
+function morePositionsLabel(count) {
+  const noun = count === 1
+    ? "poziciju"
+    : pluralSr(count, { one: "pozicija", few: "pozicije", many: "pozicija" });
+  return `Prikaži još ${count} ${noun}`;
+}
+
 function newPositionsMessage(count) {
   const category = pluralCategory(count);
 
@@ -513,6 +526,7 @@ function syncBusyUi() {
 }
 
 function renderSkeletons(count = 4) {
+  hideLoadMore();
   const fragment = document.createDocumentFragment();
 
   for (let index = 0; index < count; index += 1) {
@@ -774,6 +788,36 @@ function createJob(job, index, freshIds) {
   return card;
 }
 
+function hideLoadMore() {
+  state.visibleJobs = [];
+  state.renderedCount = 0;
+  state.freshIds = new Set();
+  elements.loadMoreWrap.hidden = true;
+}
+
+function updateLoadMore() {
+  const remaining = state.visibleJobs.length - state.renderedCount;
+
+  if (remaining <= 0) {
+    elements.loadMoreWrap.hidden = true;
+    return;
+  }
+
+  const next = Math.min(RENDER_CHUNK, remaining);
+  elements.loadMore.textContent = morePositionsLabel(next);
+  elements.loadMoreWrap.hidden = false;
+}
+
+function appendJobs(jobs, freshIds) {
+  const fragment = document.createDocumentFragment();
+
+  jobs.forEach((job, index) => {
+    fragment.append(createJob(job, index, freshIds));
+  });
+
+  elements.jobs.append(fragment);
+}
+
 function renderJobs(jobs, freshIds) {
   const fragment = document.createDocumentFragment();
 
@@ -903,8 +947,13 @@ function renderResponse(data, context) {
 
   if (jobCount === 0) {
     renderEmpty(data, context.query);
+    hideLoadMore();
   } else if (listChanged || listCleared) {
-    renderJobs(data.jobs, newIds);
+    state.visibleJobs = data.jobs;
+    state.freshIds = newIds;
+    state.renderedCount = Math.min(RENDER_CHUNK, data.jobs.length);
+    renderJobs(data.jobs.slice(0, state.renderedCount), newIds);
+    updateLoadMore();
   }
 
   if (state.refreshing) {
@@ -978,6 +1027,7 @@ function renderError(message) {
   actions.append(retry);
 
   wrapper.append(icon, heading, text, actions);
+  hideLoadMore();
   elements.jobs.replaceChildren(wrapper);
   announce("Pretraga nije uspela. Pokušaj ponovo.");
 }
@@ -1181,6 +1231,20 @@ elements.updateButton.addEventListener("click", () => {
     skeletons: false,
     trigger: "update"
   });
+});
+
+elements.loadMore.addEventListener("click", () => {
+  const start = state.renderedCount;
+  const end = Math.min(start + RENDER_CHUNK, state.visibleJobs.length);
+
+  if (start >= end) {
+    updateLoadMore();
+    return;
+  }
+
+  appendJobs(state.visibleJobs.slice(start, end), state.freshIds);
+  state.renderedCount = end;
+  updateLoadMore();
 });
 
 elements.role.addEventListener("change", () => {

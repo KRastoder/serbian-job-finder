@@ -9,12 +9,14 @@ using SerbianJobFinder.Roles;
 namespace SerbianJobFinder.Services;
 
 /// <summary>
-/// Reads Jobicy's public remote jobs API. Jobicy exposes its own level field,
-/// which is used as a hint when a title does not mention seniority.
+/// Reads Jobicy's public remote jobs API. The default feed is mostly US-only,
+/// so two geo-targeted queries (Europe and Anywhere) are merged instead. The
+/// API's own level field is used as a hint when a title lacks seniority.
 /// </summary>
 public sealed class JobicySource
 {
-    private const string ApiUrl = "https://jobicy.com/api/v2/remote-jobs?count=100&industry=tech";
+    private const string ApiUrl = "https://jobicy.com/api/v2/remote-jobs";
+    private static readonly string[] Geos = ["europe", "anywhere"];
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
 
     private readonly IHttpClientFactory _httpClientFactory;
@@ -58,31 +60,62 @@ public sealed class JobicySource
 
     private async Task<List<JobicyJob>> GetAllJobsAsync(CancellationToken cancellationToken)
     {
-        const string cacheKey = "jobicy:jobs:v1";
+        const string cacheKey = "jobicy:jobs:v2";
 
         if (_cache.TryGetValue(cacheKey, out List<JobicyJob>? cached) && cached is not null)
         {
             return cached;
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
-
         var client = _httpClientFactory.CreateClient("jobs");
-        using var response = await client.GetAsync(
-            ApiUrl,
-            HttpCompletionOption.ResponseHeadersRead,
-            timeout.Token);
+        var batches = await Task.WhenAll(
+            Geos.Select(geo => LoadGeoAsync(client, geo, cancellationToken)));
 
-        response.EnsureSuccessStatusCode();
-        var json = await response.Content.ReadAsStringAsync(timeout.Token);
-        var jobs = ParseJobs(json);
+        if (batches.All(batch => batch is null))
+        {
+            throw new InvalidOperationException("No Jobicy query responded.");
+        }
+
+        var jobs = MergeJobs(batches
+            .Where(batch => batch is not null)
+            .SelectMany(batch => batch!));
 
         _cache.Set(cacheKey, jobs, CacheTtl);
         return jobs;
     }
 
-    private static List<JobicyJob> ParseJobs(string json)
+    private async Task<List<JobicyJob>?> LoadGeoAsync(
+        HttpClient client,
+        string geo,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+
+            var url = $"{ApiUrl}?count=100&industry=tech&geo={Uri.EscapeDataString(geo)}";
+            using var response = await client.GetAsync(
+                url,
+                HttpCompletionOption.ResponseHeadersRead,
+                timeout.Token);
+
+            response.EnsureSuccessStatusCode();
+            var json = await response.Content.ReadAsStringAsync(timeout.Token);
+            return ParseJobs(json);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Jobicy geo {Geo} fetch failed", geo);
+            return null;
+        }
+    }
+
+    internal static List<JobicyJob> ParseJobs(string json)
     {
         using var document = JsonDocument.Parse(json);
 
@@ -133,6 +166,19 @@ public sealed class JobicySource
         }
 
         return jobs;
+    }
+
+    internal static List<JobicyJob> MergeJobs(IEnumerable<JobicyJob> jobs)
+    {
+        return jobs
+            .GroupBy(job => job.Id)
+            .Select(group => group
+                .OrderByDescending(job => job.PostedAt)
+                .ThenByDescending(job => job.Title, StringComparer.Ordinal)
+                .First())
+            .OrderByDescending(job => job.PostedAt)
+            .ThenByDescending(job => job.Id)
+            .ToList();
     }
 
     private static JobPosting Map(JobicyJob job)
@@ -279,7 +325,7 @@ public sealed class JobicySource
             ? string.Empty
             : Regex.Replace(value, @"\s+", " ").Trim();
 
-    private sealed record JobicyJob(
+    internal sealed record JobicyJob(
         int Id,
         string Title,
         string Company,

@@ -32,27 +32,65 @@ public sealed record JobRole(
                 continue;
             }
 
-            // Technical tokens such as "c#", ".net" and "node.js" do not behave
-            // well with word boundaries, so match those directly.
-            if (normalizedKeyword.Contains('#')
-                || normalizedKeyword.Contains('+')
-                || normalizedKeyword.Contains('.')
-                || normalizedKeyword.Length > 4)
-            {
-                if (normalized.Contains(normalizedKeyword, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-
-                continue;
-            }
-
-            if (Regex.IsMatch(
-                    normalized,
-                    $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(normalizedKeyword)}(?![\p{{L}}\p{{N}}])"))
+            if (MatchesKeyword(normalized, normalizedKeyword))
             {
                 return true;
             }
+        }
+
+        return false;
+    }
+
+    private static bool MatchesKeyword(string normalized, string keyword)
+    {
+        // Technical tokens such as "c#", ".net" and "node.js" do not behave
+        // well with word boundaries, so match those directly.
+        if (keyword.Contains('#') || keyword.Contains('+') || keyword.Contains('.'))
+        {
+            return normalized.Contains(keyword, StringComparison.Ordinal);
+        }
+
+        // Two- and three-letter tokens ("qa", "ui", "soc", "sre", "ml") stay
+        // whole-word matches so they do not catch unrelated words like
+        // "social" or "Qatar".
+        if (keyword.Length <= 3)
+        {
+            return Regex.IsMatch(
+                normalized,
+                $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(keyword)}(?![\p{{L}}\p{{N}}])");
+        }
+
+        // Longer alphabetic keywords must start at a word boundary, but may
+        // carry an inflection suffix: "programer" matches "programera" and
+        // "test" matches "testiranje". A plain substring check made "scala"
+        // land inside "escalation", so a preceding letter is never allowed.
+        var start = 0;
+
+        while (start <= normalized.Length - keyword.Length)
+        {
+            var index = normalized.IndexOf(keyword, start, StringComparison.Ordinal);
+
+            if (index < 0)
+            {
+                return false;
+            }
+
+            var atWordStart = index == 0 || !char.IsLetterOrDigit(normalized[index - 1]);
+
+            if (atWordStart)
+            {
+                // "Java" must not match "JavaScript": they are different roles.
+                var afterKeyword = index + keyword.Length;
+
+                if (keyword != "java"
+                    || afterKeyword >= normalized.Length
+                    || !normalized.AsSpan(afterKeyword).StartsWith("script", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            start = index + 1;
         }
 
         return false;
@@ -67,7 +105,7 @@ public static class RoleCatalog
             "all",
             "Svi IT poslovi",
             [],
-            ["programiranje", "aiml", "sistemska-administracija", "kategorija-qa", "ux-dizajn"],
+            ["programiranje", "aiml", "sistemska-administracija", "kategorija-qa", "ux-dizajn", "menadzment"],
             "IT"),
 
         new(

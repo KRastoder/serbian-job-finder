@@ -42,9 +42,10 @@ public sealed class JobertySource
             var allJobs = await GetAllJobsAsync(cancellationToken);
 
             var jobs = allJobs
-                .Where(job => TechRelevance.IsTech(job.Title))
-                .Where(job => role.Matches(job.Title))
-                .Select(Map)
+                .Select(job => (Job: job, Taxonomy: BuildTaxonomy(job)))
+                .Where(item => RoleTaxonomy.IsTechRelevant(item.Job.Title, item.Taxonomy))
+                .Where(item => RoleTaxonomy.Matches(role, item.Job.Title, item.Taxonomy))
+                .Select(item => Map(item.Job, RoleTaxonomy.IsVerifiedTech(item.Taxonomy)))
                 .ToList();
 
             return new SourceFetchResult(jobs);
@@ -152,6 +153,8 @@ public sealed class JobertySource
 
             var company = Clean(GetString(element, "companyName"));
             var companySlug = Clean(GetString(element, "companyUrlName"));
+            var domains = ReadStringList(element, "domains");
+            var technologies = ReadStringList(element, "technologies");
 
             jobs.Add(new JobertyJob(
                 id,
@@ -163,7 +166,9 @@ public sealed class JobertySource
                 postedAt,
                 expiresAt.Value,
                 Clean(GetString(element, "seniority")),
-                ReadTags(element)));
+                ReadTags(technologies, domains),
+                domains,
+                technologies));
         }
 
         return jobs
@@ -172,7 +177,10 @@ public sealed class JobertySource
             .ToList();
     }
 
-    private static JobPosting Map(JobertyJob job)
+    private static JobTaxonomy BuildTaxonomy(JobertyJob job) =>
+        new(Domains: job.Domains, Tags: job.Technologies);
+
+    private static JobPosting Map(JobertyJob job, bool techVerified)
     {
         return new JobPosting
         {
@@ -190,7 +198,8 @@ public sealed class JobertySource
             PostedAtEstimated = true,
             ValidThrough = job.ValidThrough,
             Tags = job.Tags,
-            Seniority = SeniorityClassifier.Detect(job.Title, job.Seniority)
+            Seniority = SeniorityClassifier.Detect(job.Title, job.Seniority),
+            TechVerified = techVerified
         };
     }
 
@@ -278,20 +287,19 @@ public sealed class JobertySource
         return builder.ToString().Trim('-');
     }
 
-    private static IReadOnlyList<string> ReadTags(JsonElement element)
+    private static IReadOnlyList<string> ReadTags(
+        IReadOnlyList<string> technologies,
+        IReadOnlyList<string> domains)
     {
         var tags = new List<string>();
 
-        foreach (var property in new[] { "technologies", "domains" })
+        foreach (var value in technologies.Concat(domains))
         {
-            foreach (var value in ReadStringList(element, property))
+            if (value.Length > 0
+                && !value.Equals("IT", StringComparison.OrdinalIgnoreCase)
+                && !tags.Contains(value, StringComparer.OrdinalIgnoreCase))
             {
-                if (value.Length > 0
-                    && !value.Equals("IT", StringComparison.OrdinalIgnoreCase)
-                    && !tags.Contains(value, StringComparer.OrdinalIgnoreCase))
-                {
-                    tags.Add(value);
-                }
+                tags.Add(value);
             }
         }
 
@@ -377,5 +385,7 @@ public sealed class JobertySource
         DateTimeOffset PostedAt,
         DateTimeOffset ValidThrough,
         string? Seniority,
-        IReadOnlyList<string> Tags);
+        IReadOnlyList<string> Tags,
+        IReadOnlyList<string> Domains,
+        IReadOnlyList<string> Technologies);
 }

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace SerbianJobFinder.Models;
 
 public sealed record JobPosting
@@ -17,6 +19,12 @@ public sealed record JobPosting
     public IReadOnlyList<string> Tags { get; init; } = [];
     public string Seniority { get; init; } = "medior";
     public bool IsNew { get; init; }
+
+    // Internal signal: a curated source taxonomy (Infostud standardized
+    // position, Joberty domain) confirmed this is an IT listing. Used by the
+    // snapshot builder and not sent to the browser.
+    [JsonIgnore]
+    public bool TechVerified { get; init; }
 }
 
 public sealed record JobSourceStatus(

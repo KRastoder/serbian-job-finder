@@ -12,7 +12,7 @@ namespace SerbianJobFinder.Services;
 public sealed class HelloWorldSource
 {
     private const string BaseUrl = "https://www.helloworld.rs";
-    private const int DetailLimit = 18;
+    private const int DetailLimit = 24;
     private static readonly TimeSpan ListingTtl = TimeSpan.FromMinutes(4);
     private static readonly TimeSpan DetailTtl = TimeSpan.FromHours(12);
     private static readonly SemaphoreSlim ListingGate = new(4);

@@ -47,8 +47,10 @@ public sealed partial class InfostudSource
         {
             var allJobs = await GetAllJobsAsync(cancellationToken);
             var jobs = allJobs
-                .Where(job => role.Matches(job.Title))
-                .Select(Map)
+                .Select(job => (Job: job, Taxonomy: BuildTaxonomy(job)))
+                .Where(item => RoleTaxonomy.IsTechRelevant(item.Job.Title, item.Taxonomy))
+                .Where(item => RoleTaxonomy.Matches(role, item.Job.Title, item.Taxonomy))
+                .Select(item => Map(item.Job, RoleTaxonomy.IsVerifiedTech(item.Taxonomy)))
                 .ToList();
 
             return new SourceFetchResult(jobs);
@@ -187,6 +189,7 @@ public sealed partial class InfostudSource
                     ParseDate(GetString(element, "expirationDate"), endOfDay: true),
                     salary.Length > 0 ? salary : null,
                     ReadTags(element),
+                    GetStandardizedPosition(element),
                     GetBool(element, "workFromHome"),
                     GetBool(element, "hybridWork")));
             }
@@ -214,7 +217,10 @@ public sealed partial class InfostudSource
         }
     }
 
-    private static JobPosting Map(InfostudJob job)
+    private static JobTaxonomy BuildTaxonomy(InfostudJob job) =>
+        new(Position: job.StandardizedPosition, Tags: job.Tags);
+
+    private static JobPosting Map(InfostudJob job, bool techVerified)
     {
         var workMode = job.WorkFromHome
             ? "Remote"
@@ -245,7 +251,8 @@ public sealed partial class InfostudSource
             ValidThrough = job.ValidThrough,
             Salary = SalaryFormatter.NormalizeOrRaw(job.Salary),
             Tags = job.Tags,
-            Seniority = SeniorityClassifier.Detect(job.Title)
+            Seniority = SeniorityClassifier.Detect(job.Title),
+            TechVerified = techVerified
         };
     }
 
@@ -287,6 +294,18 @@ public sealed partial class InfostudSource
         }
 
         return tags.Take(5).ToArray();
+    }
+
+    private static string? GetStandardizedPosition(JsonElement element)
+    {
+        if (!element.TryGetProperty("standardizedPosition", out var position)
+            || position.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var name = Clean(GetString(position, "name"));
+        return name.Length > 0 ? name : null;
     }
 
     private static bool TryNavigate(JsonElement element, out JsonElement target, params string[] path)
@@ -405,6 +424,7 @@ public sealed partial class InfostudSource
         DateTimeOffset? ValidThrough,
         string? Salary,
         IReadOnlyList<string> Tags,
+        string? StandardizedPosition,
         bool WorkFromHome,
         bool Hybrid);
 

@@ -82,6 +82,42 @@ public sealed class RoleCatalogTests
     }
 
     [Theory]
+    [InlineData("backend", "Program Manager, Escalation Management", false)]
+    [InlineData("backend", "Scala Developer", true)]
+    [InlineData("backend", "Senior Java Developer", true)]
+    [InlineData("backend", "JavaScript Developer", false)]
+    [InlineData("backend", "Node.js Developer", true)]
+    [InlineData("frontend", "JavaScript Developer", true)]
+    [InlineData("frontend", "React Native Developer", true)]
+    [InlineData("security", "Social Media Manager", false)]
+    [InlineData("security", "SOC Analyst", true)]
+    [InlineData("qa", "QA Engineer", true)]
+    [InlineData("qa", "Testiranje softvera", true)]
+    [InlineData("qa", "Qatar Ambassador", false)]
+    [InlineData("design", "UI/UX Designer", true)]
+    [InlineData("design", "Build Engineer", false)]
+    [InlineData("product", "Program Manager, Escalation Management", true)]
+    [InlineData("product", "Senior Product Manager", true)]
+    public void Matches_UsesWordStartBoundariesWithoutEscalationFalsePositives(
+        string roleId,
+        string title,
+        bool expected)
+    {
+        var role = RoleCatalog.Resolve(roleId)!;
+        Assert.Equal(expected, role.Matches(title));
+    }
+
+    [Fact]
+    public void AllRole_FetchesVerifiedManagementCategory()
+    {
+        var all = RoleCatalog.Resolve("all")!;
+
+        Assert.Contains("menadzment", all.HelloWorldCategories);
+        Assert.DoesNotContain("it-menadzment", all.HelloWorldCategories);
+        Assert.DoesNotContain("product-management", all.HelloWorldCategories);
+    }
+
+    [Theory]
     [InlineData("Senior Software Engineer")]
     [InlineData("Софтверски инжењер")]
     [InlineData("Развој софтвера")]
@@ -91,6 +127,8 @@ public sealed class RoleCatalogTests
     [InlineData("Data Engineer")]
     [InlineData("Product Designer")]
     [InlineData("Project Manager")]
+    [InlineData("Programeri softvera")]
+    [InlineData("Softverski programera")]
     public void TechRelevance_AcceptsTechTitlesInLatinAndCyrillic(string title)
     {
         Assert.True(TechRelevance.IsTech(title));

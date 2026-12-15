@@ -33,6 +33,9 @@ public sealed class LinkedInSource
     ];
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
+    // A pass where some queries were rate-limited is cached only briefly, so
+    // the missing queries get another chance without hammering LinkedIn.
+    private static readonly TimeSpan PartialCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan CooldownTtl = TimeSpan.FromMinutes(10);
     private static readonly SemaphoreSlim Gate = new(1);
 
@@ -140,7 +143,18 @@ public sealed class LinkedInSource
                 .OrderByDescending(job => job.PostedAt)
                 .ToList();
 
-            _cache.Set(cacheKey, combined, CacheTtl);
+            var ttl = loaded == Queries.Length ? CacheTtl : PartialCacheTtl;
+
+            if (loaded < Queries.Length)
+            {
+                _logger.LogInformation(
+                    "LinkedIn loaded {Loaded}/{Total} guest queries; caching partial results for {Minutes} min",
+                    loaded,
+                    Queries.Length,
+                    (int)ttl.TotalMinutes);
+            }
+
+            _cache.Set(cacheKey, combined, ttl);
             return combined;
         }
         finally

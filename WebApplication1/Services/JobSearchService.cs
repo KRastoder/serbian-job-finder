@@ -10,8 +10,6 @@ public sealed class JobSearchService
 {
     private const int MaxAgeDays = 365;
     private const int MaxSnapshotJobs = 500;
-    private const int MaxResponseJobs = 120;
-    private const int LocalResponseJobs = 85;
 
     private static readonly (string Id, string Label)[] SourceDefinitions =
     [
@@ -331,8 +329,10 @@ public sealed class JobSearchService
             // useful here.
             .Where(job => JobRules.IsActive(job, now, cutoff))
             // General boards occasionally slip a non-technical role into
-            // their IT category; the title must still look like a tech role.
-            .Where(job => TechRelevance.IsTech(job.Title))
+            // their IT category; the title must still look like a tech role,
+            // unless a curated source taxonomy (Infostud position, Joberty
+            // domain) already confirmed the listing as IT.
+            .Where(job => job.TechVerified || TechRelevance.IsTech(job.Title))
             .GroupBy(JobDedupe.Key, StringComparer.Ordinal)
             .Select(group => group
                 .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
@@ -386,31 +386,22 @@ public sealed class JobSearchService
         var now = DateTimeOffset.UtcNow;
         var cutoff = now.AddDays(-days);
 
-        var filtered = snapshot.Jobs
+        // Return the whole filtered snapshot, in the same local-first order
+        // used to build it: Serbian city jobs lead, then local listings abroad,
+        // then remote boards, newest first inside each group. The browser
+        // renders this list in chunks instead of silently dropping the tail.
+        var jobs = snapshot.Jobs
             .Where(job => JobRules.IsActive(job, now, cutoff))
             .Where(job => levels is null || levels.Contains(job.Seniority))
             .Where(job => JobLocationCatalog.Matches(job, locationId))
             .Where(job => WorkModeCatalog.Matches(job, workId))
-            .ToList();
-
-        // Local Serbian boards get the first 85 slots. Remote roles fill the
-        // rest, so the page stays local-first without hiding remote work when
-        // there are only a handful of local matches.
-        var local = filtered
-            .Where(job => JobSourceCatalog.IsLocal(job.SourceId))
             .OrderByDescending(LocalRelevance)
             .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
-            .Take(LocalResponseJobs)
+            .ThenByDescending(job => job.ValidThrough ?? DateTimeOffset.MinValue)
             .ToList();
 
-        var remote = filtered
-            .Where(job => !JobSourceCatalog.IsLocal(job.SourceId))
-            .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
-            .Take(MaxResponseJobs - local.Count)
-            .ToList();
-
-        var jobs = local.Concat(remote).ToList();
-
+        // Source chips count every matching listing, not only what fits in a
+        // first render batch.
         var sources = snapshot.Sources
             .Select(source => source with
             {
