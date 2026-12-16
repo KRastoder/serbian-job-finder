@@ -1,5 +1,8 @@
 const AUTO_REFRESH_MS = 60_000;
 const LIVE_REFRESH_MS = 15_000;
+const STREAM_FALLBACK_MS = 120_000;
+const STREAM_RETRY_BASE_MS = 5_000;
+const STREAM_RETRY_MAX_MS = 60_000;
 const REFRESH_FOLLOW_UP_MS = 2_000;
 const MAX_REFRESH_FOLLOW_UPS = 15;
 const REQUEST_TIMEOUT_MS = 25_000;
@@ -107,6 +110,14 @@ const state = {
   freshnessError: false,
   lastFetchedAt: null,
   lastAttemptAt: 0,
+  consecutiveErrors: 0,
+  etag: null,
+  etagKey: null,
+  stream: null,
+  streamKey: null,
+  streamRetryTimer: null,
+  streamAttempts: 0,
+  streamRefreshPending: false,
   autoTimer: null,
   toastTimer: null
 };
@@ -284,6 +295,13 @@ function buildQueryString(query, refresh) {
   }
 
   return params.toString();
+}
+
+function buildStreamQueryString(query) {
+  return new URLSearchParams({
+    role: query.role,
+    days: String(query.days)
+  }).toString();
 }
 
 function rememberQuery(query) {
@@ -921,8 +939,34 @@ function isLiveQuery(query) {
   return Boolean(query) && query.days <= 1;
 }
 
-function refreshIntervalFor(query = state.lastQuery) {
-  return isLiveQuery(query) ? LIVE_REFRESH_MS : AUTO_REFRESH_MS;
+function isStreamActive(query = state.lastQuery) {
+  return Boolean(state.stream)
+    && Boolean(query)
+    && state.streamKey === queryKey(query);
+}
+
+function refreshIntervalFor(query = state.lastQuery, errors = state.consecutiveErrors) {
+  // While SSE is connected it is the primary update path. Keep only a slow
+  // fallback poll so a missed event cannot leave the page stale forever.
+  if (isStreamActive(query)) {
+    return STREAM_FALLBACK_MS;
+  }
+
+  const base = isLiveQuery(query) ? LIVE_REFRESH_MS : AUTO_REFRESH_MS;
+  const backoff = Math.min(base * 2 ** Math.min(errors, 3), STREAM_FALLBACK_MS);
+  const jittered = Math.round(backoff * (0.85 + Math.random() * 0.3));
+  return Math.max(1_000, jittered);
+}
+
+function retryDelayLabel(query = state.lastQuery) {
+  const milliseconds = refreshIntervalFor(query);
+
+  if (milliseconds >= 60_000) {
+    const minutes = Math.max(1, Math.round(milliseconds / 60_000));
+    return minutes === 1 ? "minut" : `${minutes} minuta`;
+  }
+
+  return `${Math.max(1, Math.round(milliseconds / 1_000))} sekundi`;
 }
 
 function scheduleAuto(delay = refreshIntervalFor()) {
@@ -935,17 +979,157 @@ function scheduleAuto(delay = refreshIntervalFor()) {
 
   state.autoTimer = window.setTimeout(() => {
     if (document.visibilityState === "visible" && state.lastQuery) {
-      // The "Danas" / 24h lane asks the server for a refresh on every poll so
-      // new postings show up without waiting for the general 4-min cycle.
+      // Let the server's stale-while-revalidate logic decide when to rebuild;
+      // ordinary polls stay cheap and conditional (ETag/304).
       runSearch(state.lastQuery, {
         silent: true,
-        trigger: "auto",
-        refresh: isLiveQuery(state.lastQuery)
+        trigger: "auto"
       });
     } else {
       scheduleAuto();
     }
   }, delay);
+}
+
+function closeStream() {
+  window.clearTimeout(state.streamRetryTimer);
+  state.streamRetryTimer = null;
+
+  if (state.stream) {
+    state.stream.close();
+    state.stream = null;
+  }
+
+  state.streamKey = null;
+  state.streamAttempts = 0;
+  state.streamRefreshPending = false;
+}
+
+function scheduleStreamReconnect(key) {
+  if (state.streamRetryTimer) {
+    return;
+  }
+
+  const exponent = Math.min(Math.max(state.streamAttempts - 1, 0), 3);
+  const delay = Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_BASE_MS * 2 ** exponent);
+
+  state.streamRetryTimer = window.setTimeout(() => {
+    state.streamRetryTimer = null;
+
+    if (!state.lastQuery || queryKey(state.lastQuery) !== key) {
+      return;
+    }
+
+    connectStream(key, state.lastQuery);
+  }, delay);
+}
+
+function connectStream(key, query) {
+  if (typeof window.EventSource !== "function") {
+    return;
+  }
+
+  window.clearTimeout(state.streamRetryTimer);
+  state.streamRetryTimer = null;
+  state.streamKey = key;
+
+  let source;
+
+  try {
+    source = new EventSource(`/api/jobs/stream?${buildStreamQueryString(query)}`);
+  } catch {
+    state.streamAttempts += 1;
+    scheduleStreamReconnect(key);
+    return;
+  }
+
+  state.stream = source;
+
+  source.addEventListener("open", () => {
+    if (state.stream !== source) {
+      return;
+    }
+
+    state.streamAttempts = 0;
+  });
+
+  source.addEventListener("snapshot", (event) => {
+    if (state.stream !== source || state.streamKey !== key) {
+      return;
+    }
+
+    let payload = null;
+
+    try {
+      payload = JSON.parse(event.data || "null");
+    } catch {
+      payload = null;
+    }
+
+    const serverTime = payload?.fetchedAt ? Date.parse(payload.fetchedAt) : NaN;
+    const localTime = state.lastFetchedAt ? state.lastFetchedAt.getTime() : NaN;
+
+    if (Number.isFinite(serverTime)
+      && Number.isFinite(localTime)
+      && serverTime === localTime) {
+      return;
+    }
+
+    requestStreamRefresh(key);
+  });
+
+  source.addEventListener("error", () => {
+    if (state.stream !== source) {
+      return;
+    }
+
+    source.close();
+    state.stream = null;
+    state.streamAttempts += 1;
+
+    if (state.lastQuery && queryKey(state.lastQuery) === key) {
+      // Resume adaptive polling immediately while the stream reconnects.
+      scheduleAuto();
+      scheduleStreamReconnect(key);
+    }
+  });
+}
+
+function ensureStream(query) {
+  if (!query || typeof window.EventSource !== "function") {
+    return;
+  }
+
+  const key = queryKey(query);
+
+  if (state.streamKey === key && (state.stream || state.streamRetryTimer)) {
+    return;
+  }
+
+  if (state.streamKey === key) {
+    connectStream(key, query);
+    return;
+  }
+
+  closeStream();
+  connectStream(key, query);
+}
+
+function requestStreamRefresh(key) {
+  if (!state.lastQuery || queryKey(state.lastQuery) !== key) {
+    return;
+  }
+
+  if (document.visibilityState !== "visible" || state.controller) {
+    state.streamRefreshPending = true;
+    return;
+  }
+
+  state.streamRefreshPending = false;
+  runSearch(state.lastQuery, {
+    silent: true,
+    trigger: "auto"
+  });
 }
 
 function scheduleAfterResponse(data) {
@@ -1107,6 +1291,7 @@ async function runSearch(query, options = {}) {
   } = options;
   const requestId = ++state.activeRequest;
   const started = performance.now();
+  const key = queryKey(query);
 
   window.clearTimeout(state.autoTimer);
   state.autoTimer = null;
@@ -1160,14 +1345,52 @@ async function runSearch(query, options = {}) {
     const signal = timeoutSignal && typeof AbortSignal.any === "function"
       ? AbortSignal.any([controller.signal, timeoutSignal])
       : controller.signal;
+    const headers = { Accept: "application/json" };
+    // Conditional polling: when nothing changed the server answers 304 and we
+    // keep the cards already on screen instead of downloading the same JSON.
+    const canRevalidate = !refresh && state.etag !== null && state.etagKey === key;
+
+    if (canRevalidate) {
+      headers["If-None-Match"] = state.etag;
+    }
+
     const response = await fetch(
       `/api/jobs?${buildQueryString(query, refresh)}`,
       {
         signal,
         cache: "no-store",
-        headers: { Accept: "application/json" }
+        headers
       }
     );
+
+    if (response.status === 304) {
+      if (requestId !== state.activeRequest) {
+        return;
+      }
+
+      state.consecutiveErrors = 0;
+      state.freshnessError = false;
+
+      if (state.hasResults && !state.refreshing) {
+        updateFreshness();
+      }
+
+      if (isLiveQuery(query)) {
+        ensureStream(query);
+      }
+
+      // A manual refresh waiting on a background rebuild still gets its 2s
+      // follow-ups; otherwise a 304 would push the next poll out to a minute.
+      if (state.refreshing && state.refreshFollowUps < MAX_REFRESH_FOLLOW_UPS) {
+        state.refreshFollowUps += 1;
+        scheduleAuto(REFRESH_FOLLOW_UP_MS);
+      } else {
+        state.refreshFollowUps = 0;
+        scheduleAuto(refreshIntervalFor(query));
+      }
+
+      return;
+    }
 
     const data = await response.json().catch(() => null);
 
@@ -1183,12 +1406,24 @@ async function runSearch(query, options = {}) {
       return;
     }
 
+    state.consecutiveErrors = 0;
+    state.etag = response.headers.get("ETag");
+    state.etagKey = state.etag ? key : null;
+
     renderResponse(data, {
       elapsed: (performance.now() - started) / 1000,
       query,
       trigger,
       silent
     });
+
+    // The live lane keeps a push channel open; the server rebuilds its
+    // snapshot while connected, so the 15s poll becomes only a fallback.
+    if (isLiveQuery(query)) {
+      ensureStream(query);
+    } else {
+      closeStream();
+    }
 
     if (!silent) {
       rememberQuery(query);
@@ -1202,6 +1437,8 @@ async function runSearch(query, options = {}) {
       return;
     }
 
+    state.consecutiveErrors += 1;
+
     // Never show raw browser messages (e.g. "Failed to fetch") in this
     // Serbian-only UI; only errors we created carry user-facing text.
     const message = error instanceof UserFacingError
@@ -1214,8 +1451,7 @@ async function runSearch(query, options = {}) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
       elements.freshness.textContent = "Provera uživo nije uspela — pokušavam ponovo";
-      const retryLabel = isLiveQuery(state.lastQuery) ? "15 sekundi" : "minut";
-      showToast(`Provera uživo nije uspela. Pokušavam ponovo za ${retryLabel}.`, "error");
+      showToast(`Provera uživo nije uspela. Pokušavam ponovo za ${retryDelayLabel(query)}.`, "error");
       scheduleAuto();
     } else if (trigger === "update" && state.hasResults) {
       state.pendingUpdateToast = false;
@@ -1239,6 +1475,13 @@ async function runSearch(query, options = {}) {
 
       if (state.hasResults && !state.refreshing) {
         updateFreshness();
+      }
+
+      // An SSE event landed while this request was in flight. Fetch once more
+      // shortly so the newest snapshot is picked up without a tight loop.
+      if (state.streamRefreshPending) {
+        state.streamRefreshPending = false;
+        scheduleAuto(500);
       }
     }
   }
@@ -1387,11 +1630,20 @@ document.addEventListener("visibilitychange", () => {
     return;
   }
 
+  if (isLiveQuery(state.lastQuery)) {
+    ensureStream(state.lastQuery);
+  }
+
+  if (state.streamRefreshPending) {
+    state.streamRefreshPending = false;
+    runSearch(state.lastQuery, { silent: true, trigger: "auto" });
+    return;
+  }
+
   if (!state.controller && Date.now() - state.lastAttemptAt > refreshIntervalFor(state.lastQuery)) {
     runSearch(state.lastQuery, {
       silent: true,
-      trigger: "auto",
-      refresh: isLiveQuery(state.lastQuery)
+      trigger: "auto"
     });
   }
 });

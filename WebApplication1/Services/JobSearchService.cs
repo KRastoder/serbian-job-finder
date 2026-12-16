@@ -23,27 +23,35 @@ public sealed class JobSearchService
     // A board that just failed is retried after this cooldown, so one dead
     // endpoint cannot stall every role rebuild against the same timeout.
     private static readonly TimeSpan SourceFailureCooldown = TimeSpan.FromMinutes(2);
+    // A board that fails briefly should not erase its jobs from the current
+    // snapshot. Keep the last successful result around long enough for the
+    // next retry (or a manual refresh) to recover it.
+    private static readonly TimeSpan LastGoodFor = TimeSpan.FromMinutes(30);
 
     private readonly IReadOnlyList<IJobSource> _sources;
     private readonly IMemoryCache _cache;
     private readonly ILogger<JobSearchService> _logger;
     private readonly TimeProvider _time;
     private readonly CancellationToken _stopping;
+    private readonly JobSnapshotHub? _hub;
     private readonly ConcurrentDictionary<string, Lazy<Task<SearchSnapshot>>> _refreshes = new();
     private readonly ConcurrentDictionary<string, SourceHealthState> _health = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastRequested = new(StringComparer.Ordinal);
 
     public JobSearchService(
         IEnumerable<IJobSource> sources,
         IMemoryCache cache,
         ILogger<JobSearchService> logger,
         TimeProvider timeProvider,
-        IHostApplicationLifetime? lifetime = null)
+        IHostApplicationLifetime? lifetime = null,
+        JobSnapshotHub? hub = null)
     {
         _sources = sources.ToList();
         _cache = cache;
         _logger = logger;
         _time = timeProvider;
         _stopping = lifetime?.ApplicationStopping ?? CancellationToken.None;
+        _hub = hub;
     }
 
     public async Task<JobSearchResponse> SearchAsync(
@@ -57,10 +65,11 @@ public sealed class JobSearchService
         CancellationToken cancellationToken)
     {
         days = Math.Clamp(days, 0, MaxAgeDays);
+        _lastRequested[role.Id] = _time.GetUtcNow();
         var locationId = JobLocationCatalog.NormalizeId(location);
         var workId = WorkModeCatalog.NormalizeId(work);
         var fresh = days <= 1;
-        var cacheKey = $"search:v5:{role.Id}:{(fresh ? "fresh" : "full")}";
+        var cacheKey = CacheKey(role, fresh);
         var freshFor = fresh ? FreshLaneFor : FreshFor;
 
         if (_cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
@@ -135,7 +144,7 @@ public sealed class JobSearchService
     /// </summary>
     public async Task<JobSearchResponse> RefreshNowAsync(JobRole role, CancellationToken cancellationToken)
     {
-        var cacheKey = $"search:v5:{role.Id}:full";
+        var cacheKey = CacheKey(role, fresh: false);
         var task = StartRefresh(role, cacheKey, fresh: false);
         var snapshot = await task.WaitAsync(cancellationToken);
         return Compose(
@@ -199,6 +208,52 @@ public sealed class JobSearchService
         return new HealthResponse(status, now, sources);
     }
 
+    /// <summary>
+    /// True when a visitor asked for this role recently. The warmup uses it to
+    /// keep only the default role and recently used roles hot instead of
+    /// rebuilding all eleven role snapshots every cycle.
+    /// </summary>
+    public bool WasRequestedWithin(JobRole role, TimeSpan window) =>
+        _lastRequested.TryGetValue(role.Id, out var requestedAt)
+        && _time.GetUtcNow() - requestedAt <= window;
+
+    /// <summary>
+    /// Timestamp of the snapshot currently serving a role and lane, if any.
+    /// The SSE endpoint sends it to newly connected clients so they can detect
+    /// an update that landed between their last fetch and the subscription.
+    /// </summary>
+    public DateTimeOffset? GetSnapshotFetchedAt(JobRole role, bool fresh)
+    {
+        var cacheKey = CacheKey(role, fresh);
+        return _cache.TryGetValue(cacheKey, out SearchSnapshot? snapshot) && snapshot is not null
+            ? snapshot.FetchedAt
+            : null;
+    }
+
+    /// <summary>
+    /// Starts a background rebuild when the requested lane is missing or older
+    /// than its freshness window. Used by the SSE loop so live subscribers keep
+    /// the snapshot moving even when the browser is not polling.
+    /// </summary>
+    public void EnsureSnapshot(JobRole role, bool fresh)
+    {
+        var cacheKey = CacheKey(role, fresh);
+        var freshFor = fresh ? FreshLaneFor : FreshFor;
+
+        if (_cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
+            && cached is not null
+            && _time.GetUtcNow() - cached.FetchedAt < freshFor
+            && !IsRefreshing(cacheKey))
+        {
+            return;
+        }
+
+        Observe(StartRefresh(role, cacheKey, fresh));
+    }
+
+    private string CacheKey(JobRole role, bool fresh) =>
+        $"search:v5:{role.Id}:{(fresh ? "fresh" : "full")}";
+
     private bool IsRefreshing(string cacheKey) =>
         _refreshes.TryGetValue(cacheKey, out var refresh)
         && refresh.IsValueCreated
@@ -221,6 +276,9 @@ public sealed class JobSearchService
         {
             var snapshot = await BuildSnapshotAsync(role, fresh, _stopping);
             _cache.Set(cacheKey, snapshot, KeepFor);
+            // Publish only after the cache is updated, so a client that reacts
+            // immediately by fetching /api/jobs already sees this snapshot.
+            _hub?.Publish(role.Id, fresh, new JobSnapshotEvent(snapshot.FetchedAt));
             return snapshot;
         }
         finally
@@ -242,6 +300,8 @@ public sealed class JobSearchService
             .Select(source => SafeFetchAsync(
                 source.Id,
                 source.Label,
+                role,
+                fresh,
                 () => fresh && source is IFreshJobSource freshSource
                     ? freshSource.FetchFreshAsync(role, cancellationToken)
                     : source.FetchAsync(role, cancellationToken),
@@ -380,10 +440,14 @@ public sealed class JobSearchService
     private async Task<SourceFetchResult> SafeFetchAsync(
         string sourceId,
         string sourceName,
+        JobRole role,
+        bool fresh,
         Func<Task<SourceFetchResult>> fetch,
         CancellationToken cancellationToken)
     {
         var failureKey = $"source-unavailable:v1:{sourceId}";
+        var lastGoodKey =
+            $"source-last-good:v1:{sourceId}:{(fresh ? "fresh" : "full")}:{role.Id}";
 
         if (_cache.TryGetValue(failureKey, out SourceFetchResult? unavailable)
             && unavailable is not null)
@@ -391,7 +455,7 @@ public sealed class JobSearchService
             // The board failed recently; skip it until the cooldown expires
             // instead of paying its timeout on every role rebuild. The last
             // failure stays visible in /api/health until a real fetch succeeds.
-            return unavailable;
+            return WithLastGood(lastGoodKey, unavailable);
         }
 
         var started = Stopwatch.GetTimestamp();
@@ -409,15 +473,24 @@ public sealed class JobSearchService
                     sourceName,
                     elapsed,
                     result.Error);
+
+                var fallback = WithLastGood(lastGoodKey, result);
+                RecordSourceResult(sourceId, fallback);
+                return fallback;
             }
-            else
+
+            if (result.Enabled && result.Jobs.Count > 0)
             {
-                _logger.LogDebug(
-                    "{Source} returned {Count} jobs in {Elapsed} ms",
-                    sourceName,
-                    result.Jobs.Count,
-                    elapsed);
+                // Keep a successful non-empty result so a later outage can
+                // continue serving its jobs instead of dropping the source.
+                _cache.Set(lastGoodKey, result, LastGoodFor);
             }
+
+            _logger.LogDebug(
+                "{Source} returned {Count} jobs in {Elapsed} ms",
+                sourceName,
+                result.Jobs.Count,
+                elapsed);
 
             RecordSourceResult(sourceId, result);
             return result;
@@ -431,9 +504,24 @@ public sealed class JobSearchService
             _logger.LogWarning(exception, "{Source} failed unexpectedly", sourceName);
             var result = SourceFetchResult.Empty(error: $"{sourceName} trenutno nije dostupan.");
             _cache.Set(failureKey, result, SourceFailureCooldown);
-            RecordSourceResult(sourceId, result);
-            return result;
+            var fallback = WithLastGood(lastGoodKey, result);
+            RecordSourceResult(sourceId, fallback);
+            return fallback;
         }
+    }
+
+    private SourceFetchResult WithLastGood(string lastGoodKey, SourceFetchResult failure)
+    {
+        if (!_cache.TryGetValue(lastGoodKey, out SourceFetchResult? lastGood)
+            || lastGood is null
+            || lastGood.Jobs.Count == 0)
+        {
+            return failure;
+        }
+
+        // Keep the last good jobs but retain the current error so the source
+        // chip and /api/health still show that this board is degraded.
+        return lastGood with { Error = failure.Error };
     }
 
     private void RecordSourceResult(string sourceId, SourceFetchResult result)

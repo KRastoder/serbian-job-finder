@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Net;
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.ResponseCompression;
 using SerbianJobFinder.Roles;
 using SerbianJobFinder.Services;
@@ -56,6 +58,7 @@ builder.Services.AddSingleton<IJobSource, RemoteOkSource>();
 builder.Services.AddSingleton<IJobSource, JobicySource>();
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<JobSnapshotHub>();
 builder.Services.AddSingleton<JobSearchService>();
 builder.Services.AddHostedService<CacheWarmup>();
 
@@ -152,7 +155,116 @@ app.MapGet("/api/jobs", async (
     http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
     http.Response.Headers.Pragma = "no-cache";
 
+    var etag = JobResponseETag.Create(
+        result,
+        window,
+        newestFirst,
+        levelFilter,
+        locationId,
+        workId);
+    http.Response.Headers.ETag = etag;
+
+    var ifNoneMatch = http.Request.Headers.IfNoneMatch.ToString();
+
+    if (!string.IsNullOrWhiteSpace(ifNoneMatch)
+        && ifNoneMatch
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Any(tag => tag.Equals(etag, StringComparison.Ordinal)))
+    {
+        return Results.StatusCode(StatusCodes.Status304NotModified);
+    }
+
     return Results.Ok(result);
+});
+
+app.MapGet("/api/jobs/stream", async (
+    string? role,
+    int? days,
+    JobSearchService search,
+    JobSnapshotHub hub,
+    HttpContext http,
+    CancellationToken cancellationToken) =>
+{
+    var resolved = RoleCatalog.Resolve(role);
+
+    if (resolved is null)
+    {
+        http.Response.StatusCode = StatusCodes.Status400BadRequest;
+        http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+        await http.Response.WriteAsJsonAsync(new
+        {
+            error = "Nepoznata uloga.",
+            roles = RoleCatalog.Roles.Select(item => item.Id)
+        }, cancellationToken);
+        return;
+    }
+
+    var window = days is 0 or 1 or 7 or 14 or 30 or 365 ? days.Value : 7;
+    var fresh = window <= 1;
+
+    http.Response.StatusCode = StatusCodes.Status200OK;
+    http.Response.ContentType = "text/event-stream; charset=utf-8";
+    http.Response.Headers.CacheControl = "no-cache, no-transform";
+    http.Response.Headers.Pragma = "no-cache";
+    http.Response.Headers["X-Accel-Buffering"] = "no";
+    http.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+    using var subscription = hub.Subscribe(resolved.Id, fresh);
+
+    try
+    {
+        // Tell a newly connected client which snapshot it already has, so it
+        // can fetch once only if a rebuild landed between fetch and subscribe.
+        await WriteSseEventAsync(
+            http.Response,
+            "snapshot",
+            new { fetchedAt = search.GetSnapshotFetchedAt(resolved, fresh) },
+            cancellationToken);
+
+        search.EnsureSnapshot(resolved, fresh);
+
+        Task<bool>? waitToRead = null;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            waitToRead ??= subscription.Reader
+                .WaitToReadAsync(cancellationToken)
+                .AsTask();
+            var tick = Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+            var completed = await Task.WhenAny(waitToRead, tick);
+
+            if (completed == waitToRead)
+            {
+                if (!await waitToRead)
+                {
+                    break;
+                }
+
+                waitToRead = null;
+
+                while (subscription.Reader.TryRead(out var snapshot))
+                {
+                    await WriteSseEventAsync(
+                        http.Response,
+                        "snapshot",
+                        new { fetchedAt = snapshot.FetchedAt },
+                        cancellationToken);
+                }
+
+                continue;
+            }
+
+            // The timer keeps the connection alive through proxies and also
+            // moves the subscribed lane forward even when the browser is idle.
+            search.EnsureSnapshot(resolved, fresh);
+            await http.Response.WriteAsync(": ping\n\n", cancellationToken);
+            await http.Response.Body.FlushAsync(cancellationToken);
+        }
+    }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+        // The visitor navigated away or closed the tab.
+    }
 });
 
 app.MapGet("/api/health", (JobSearchService search, HttpContext http) =>
@@ -165,3 +277,14 @@ app.MapGet("/api/health", (JobSearchService search, HttpContext http) =>
 app.MapFallbackToFile("index.html");
 
 app.Run();
+
+static async Task WriteSseEventAsync(
+    HttpResponse response,
+    string eventName,
+    object payload,
+    CancellationToken cancellationToken)
+{
+    var json = JsonSerializer.Serialize(payload);
+    await response.WriteAsync($"event: {eventName}\ndata: {json}\n\n", cancellationToken);
+    await response.Body.FlushAsync(cancellationToken);
+}

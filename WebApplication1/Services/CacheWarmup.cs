@@ -11,6 +11,10 @@ public sealed class CacheWarmup : BackgroundService
 {
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(4);
     private static readonly TimeSpan RolePause = TimeSpan.FromMilliseconds(600);
+    // Keep the default role hot permanently. Other roles stay warm only while
+    // visitors are actually using them, so eleven full snapshots do not get
+    // rebuilt every cycle for roles nobody asked for.
+    private static readonly TimeSpan ActiveRoleWindow = TimeSpan.FromMinutes(15);
 
     private readonly JobSearchService _search;
     private readonly ILogger<CacheWarmup> _logger;
@@ -49,8 +53,11 @@ public sealed class CacheWarmup : BackgroundService
     {
         try
         {
-            await WarmAsync(stoppingToken);
-            _logger.LogInformation("Warmup: {Pass} finished for every role", pass);
+            var roleCount = await WarmAsync(stoppingToken);
+            _logger.LogInformation(
+                "Warmup: {Pass} finished for {RoleCount} active roles",
+                pass,
+                roleCount);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -64,9 +71,10 @@ public sealed class CacheWarmup : BackgroundService
         }
     }
 
-    private async Task WarmAsync(CancellationToken stoppingToken)
+    private async Task<int> WarmAsync(CancellationToken stoppingToken)
     {
         var roles = RoleCatalog.Roles
+            .Where(role => role.Id == "all" || _search.WasRequestedWithin(role, ActiveRoleWindow))
             .OrderByDescending(role => role.Id == "all")
             .ToList();
 
@@ -94,5 +102,7 @@ public sealed class CacheWarmup : BackgroundService
 
             await Task.Delay(RolePause, stoppingToken);
         }
+
+        return roles.Count;
     }
 }

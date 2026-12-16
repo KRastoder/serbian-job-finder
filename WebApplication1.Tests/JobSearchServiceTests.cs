@@ -493,6 +493,85 @@ public sealed class JobSearchServiceTests
         Assert.False(Assert.Single(later.Jobs).IsNew);
     }
 
+    [Fact]
+    public async Task RefreshNow_SourceFailure_KeepsLastGoodJobsAndDegradesHealth()
+    {
+        var time = new ManualTimeProvider(Now);
+        var calls = 0;
+        var job = Job("infostud:1", "Backend Engineer", "Acme", "infostud");
+        var source = new FakeJobSource("infostud", "Infostud", (_, _) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                return Task.FromResult(new SourceFetchResult([job]));
+            }
+
+            return Task.FromResult(
+                SourceFetchResult.Empty(error: "Infostud trenutno nije dostupan."));
+        });
+        var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), source);
+
+        var first = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
+        Assert.Single(first.Jobs);
+
+        var refreshed = await service.RefreshNowAsync(AllRole, CancellationToken.None);
+
+        // The failed board keeps its previous jobs instead of silently
+        // removing them, but the source chip still reports the outage.
+        Assert.Equal("infostud:1", Assert.Single(refreshed.Jobs).Id);
+        var status = Assert.Single(refreshed.Sources);
+        Assert.False(status.Ok);
+        Assert.Equal("Infostud trenutno nije dostupan.", status.Message);
+        Assert.Equal(1, status.Count);
+
+        var health = service.GetHealth();
+        Assert.Equal("degraded", health.Status);
+        Assert.Equal(1, health.Sources[0].SuccessCount);
+        Assert.Equal(1, health.Sources[0].FailureCount);
+        Assert.Equal(Now, health.Sources[0].LastSuccessAt);
+    }
+
+    [Fact]
+    public async Task WasRequestedWithin_TracksOnlyRecentlyUsedRoles()
+    {
+        var time = new ManualTimeProvider(Now);
+        var service = CreateService(
+            time,
+            new MemoryCache(new MemoryCacheOptions()),
+            Source("infostud", "Infostud", Job("infostud:1", "Backend Engineer", "Acme", "infostud")));
+
+        Assert.False(service.WasRequestedWithin(AllRole, TimeSpan.FromMinutes(15)));
+
+        await service.SearchAsync(
+            AllRole, null, null, null, 7, forceRefresh: false, newestFirst: true, CancellationToken.None);
+
+        Assert.True(service.WasRequestedWithin(AllRole, TimeSpan.FromMinutes(15)));
+        Assert.False(service.WasRequestedWithin(FrontendRole, TimeSpan.FromMinutes(15)));
+
+        time.Advance(TimeSpan.FromMinutes(16));
+
+        Assert.False(service.WasRequestedWithin(AllRole, TimeSpan.FromMinutes(15)));
+    }
+
+    [Fact]
+    public async Task GetSnapshotFetchedAt_ReportsPerLaneTimestamps()
+    {
+        var time = new ManualTimeProvider(Now);
+        var service = CreateService(
+            time,
+            new MemoryCache(new MemoryCacheOptions()),
+            Source("infostud", "Infostud", Job("infostud:1", "Backend Engineer", "Acme", "infostud")));
+
+        Assert.Null(service.GetSnapshotFetchedAt(AllRole, fresh: false));
+
+        await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
+
+        Assert.Equal(Now, service.GetSnapshotFetchedAt(AllRole, fresh: false));
+        Assert.Null(service.GetSnapshotFetchedAt(AllRole, fresh: true));
+    }
+
     private static JobSearchService CreateService(
         ManualTimeProvider time,
         IMemoryCache cache,
