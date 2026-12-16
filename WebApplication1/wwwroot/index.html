@@ -107,20 +107,24 @@
         <div class="field">
           <span class="field-label" id="level-label">Nivo</span>
           <div class="pill-group" id="level-filters" role="group" aria-labelledby="level-label">
+            <label class="check-pill check-pill-all">
+              <input type="checkbox" id="level-all" checked />
+              <span>Svi nivoi</span>
+            </label>
             <label class="check-pill">
-              <input type="checkbox" name="level" value="intern" checked />
+              <input type="checkbox" name="level" value="intern" />
               <span>Praksa</span>
             </label>
             <label class="check-pill">
-              <input type="checkbox" name="level" value="junior" checked />
+              <input type="checkbox" name="level" value="junior" />
               <span>Junior</span>
             </label>
             <label class="check-pill">
-              <input type="checkbox" name="level" value="medior" checked />
+              <input type="checkbox" name="level" value="medior" />
               <span>Medior</span>
             </label>
             <label class="check-pill">
-              <input type="checkbox" name="level" value="senior" checked />
+              <input type="checkbox" name="level" value="senior" />
               <span>Senior</span>
             </label>
           </div>
@@ -130,10 +134,10 @@
           <span class="field-label" id="days-label">Objavljeno</span>
           <div class="segmented" id="days-filters" role="radiogroup" aria-labelledby="days-label">
             <label><input type="radio" name="days" value="0" /><span>Danas</span></label>
-            <label><input type="radio" name="days" value="1" /><span>24h</span></label>
-            <label><input type="radio" name="days" value="7" checked /><span>Nedelja</span></label>
-            <label><input type="radio" name="days" value="14" /><span>2 ned.</span></label>
-            <label><input type="radio" name="days" value="30" /><span>Mesec</span></label>
+            <label><input type="radio" name="days" value="1" /><span>24 sata</span></label>
+            <label><input type="radio" name="days" value="7" checked /><span>7 dana</span></label>
+            <label><input type="radio" name="days" value="14" /><span>14 dana</span></label>
+            <label><input type="radio" name="days" value="30" /><span>30 dana</span></label>
             <label><input type="radio" name="days" value="365" /><span>Godina</span></label>
           </div>
         </div>
@@ -169,7 +173,7 @@
           <span class="state-dot" aria-hidden="true"></span>
           <span id="search-state">Spremno za pretragu</span>
         </p>
-        <p class="finder-note">Automatski svakog minuta</p>
+        <p class="finder-note">Filteri uživo</p>
       </div>
 
       <div class="search-progress" id="progress" aria-hidden="true"><span></span></div>
@@ -214,7 +218,7 @@
       <footer class="footer">
         <div class="footer-top">
           <p class="footer-mark">posao<span>.</span></p>
-          <p class="footer-copy">Prvo domaći srpski sajtovi. Globalni sajtovi filtrirani na pozicije koje možeš da radiš odavde.<br />Svaki oglas vodi ka originalnom konkursu.</p>
+          <p class="footer-copy">Domaći i globalni IT sajtovi na jednom mestu. Globalni oglasi filtrirani na pozicije koje možeš da radiš odavde.<br />Svaki oglas vodi ka originalnom konkursu.</p>
         </div>
         <div class="footer-bottom">
           <p class="footer-links">Izvori: <a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://www.joberty.com/sr/IT-jobs" target="_blank" rel="noopener">Joberty</a>, <a href="https://www.linkedin.com/jobs/search/?location=Serbia" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> i <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a>.</p>

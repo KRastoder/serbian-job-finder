@@ -119,6 +119,7 @@ const state = {
   streamAttempts: 0,
   streamRefreshPending: false,
   autoTimer: null,
+  filterTimer: null,
   toastTimer: null
 };
 
@@ -130,6 +131,7 @@ const elements = {
   work: document.querySelector("#work"),
   sort: document.querySelector("#sort"),
   levelInputs: [...document.querySelectorAll('input[name="level"]')],
+  levelAll: document.querySelector("#level-all"),
   dayInputs: [...document.querySelectorAll('input[name="days"]')],
   button: document.querySelector("#search-button"),
   buttonLabel: document.querySelector(".search-button-label"),
@@ -244,8 +246,10 @@ function applyPreferences(preferences) {
   elements.sort.value = normalizeChoice(preferences.sort, SORT_IDS);
 
   const selectedLevels = new Set(preferences.levels || []);
+  const allLevels = selectedLevels.size === 0 || selectedLevels.size === ALL_LEVELS.length;
+  elements.levelAll.checked = allLevels;
   elements.levelInputs.forEach((input) => {
-    input.checked = selectedLevels.size === 0 || selectedLevels.has(input.value);
+    input.checked = !allLevels && selectedLevels.has(input.value);
   });
 
   const days = DAY_OPTIONS.includes(preferences.days) ? preferences.days : DEFAULT_DAYS;
@@ -351,6 +355,25 @@ function rememberQuery(query) {
   }
 
   window.history.replaceState(null, "", url);
+}
+
+function scheduleFilterSearch() {
+  window.clearTimeout(state.filterTimer);
+
+  const query = readQuery();
+  rememberQuery(query);
+
+  // Coalesce rapid taps on level and date pills into one request.
+  state.filterTimer = window.setTimeout(() => {
+    state.filterTimer = null;
+    const next = readQuery();
+    rememberQuery(next);
+    runSearch(next, {
+      silent: state.hasResults,
+      skeletons: !state.hasResults,
+      trigger: "filter"
+    });
+  }, 220);
 }
 
 function roleLabel(role) {
@@ -1333,7 +1356,9 @@ async function runSearch(query, options = {}) {
       renderSourcesLoading();
     }
   } else {
-    elements.freshness.textContent = "Proveravam nove pozicije…";
+    elements.freshness.textContent = trigger === "filter"
+      ? "Primenjujem filtere…"
+      : "Proveravam nove pozicije…";
   }
 
   syncBusyUi();
@@ -1546,6 +1571,8 @@ async function loadRoles() {
 
 elements.form.addEventListener("submit", (event) => {
   event.preventDefault();
+  window.clearTimeout(state.filterTimer);
+  state.filterTimer = null;
   runSearch(readQuery(), {
     refresh: true,
     skeletons: true,
@@ -1554,6 +1581,8 @@ elements.form.addEventListener("submit", (event) => {
 });
 
 elements.updateButton.addEventListener("click", () => {
+  window.clearTimeout(state.filterTimer);
+  state.filterTimer = null;
   runSearch(readQuery(), {
     refresh: true,
     skeletons: false,
@@ -1575,31 +1604,39 @@ elements.loadMore.addEventListener("click", () => {
   updateLoadMore();
 });
 
-elements.role.addEventListener("change", () => {
-  rememberQuery(readQuery());
-});
+elements.role.addEventListener("change", scheduleFilterSearch);
+elements.location.addEventListener("change", scheduleFilterSearch);
+elements.work.addEventListener("change", scheduleFilterSearch);
+elements.sort.addEventListener("change", scheduleFilterSearch);
 
-elements.location.addEventListener("change", () => {
-  rememberQuery(readQuery());
-});
+elements.levelAll.addEventListener("change", () => {
+  if (elements.levelAll.checked) {
+    elements.levelInputs.forEach((input) => {
+      input.checked = false;
+    });
+  } else if (!elements.levelInputs.some((input) => input.checked)) {
+    // Never allow the empty state: an unchecked "Svi nivoi" falls back to all.
+    elements.levelAll.checked = true;
+  }
 
-elements.work.addEventListener("change", () => {
-  rememberQuery(readQuery());
-});
-
-elements.sort.addEventListener("change", () => {
-  rememberQuery(readQuery());
+  scheduleFilterSearch();
 });
 
 elements.levelInputs.forEach((input) => {
   input.addEventListener("change", () => {
-    if (!elements.levelInputs.some((item) => item.checked)) {
+    const checked = elements.levelInputs.filter((item) => item.checked);
+    const allSelected = checked.length === 0 || checked.length === elements.levelInputs.length;
+
+    elements.levelAll.checked = allSelected;
+
+    if (allSelected) {
+      // Choosing every level is the same as no level filter; show "Svi nivoi".
       elements.levelInputs.forEach((item) => {
-        item.checked = true;
+        item.checked = false;
       });
     }
 
-    rememberQuery(readQuery());
+    scheduleFilterSearch();
   });
 });
 
@@ -1612,7 +1649,7 @@ elements.dayInputs.forEach((input) => {
       elements.sort.value = "newest";
     }
 
-    rememberQuery(readQuery());
+    scheduleFilterSearch();
   });
 });
 
