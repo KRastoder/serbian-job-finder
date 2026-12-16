@@ -9,7 +9,7 @@ using SerbianJobFinder.Roles;
 
 namespace SerbianJobFinder.Services;
 
-public sealed class HelloWorldSource : IJobSource
+public sealed class HelloWorldSource : IJobSource, IFreshJobSource
 {
     public string Id => "helloworld";
 
@@ -17,7 +17,9 @@ public sealed class HelloWorldSource : IJobSource
 
     private const string BaseUrl = "https://www.helloworld.rs";
     private const int DetailLimit = 24;
-    private static readonly TimeSpan ListingTtl = TimeSpan.FromMinutes(4);
+    private const int FreshDetailLimit = 12;
+    private static readonly TimeSpan ListingTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan FreshListingTtl = TimeSpan.FromSeconds(90);
     private static readonly TimeSpan DetailTtl = TimeSpan.FromHours(12);
     private static readonly SemaphoreSlim ListingGate = new(4);
     private static readonly SemaphoreSlim DetailGate = new(10);
@@ -37,7 +39,16 @@ public sealed class HelloWorldSource : IJobSource
         _logger = logger;
     }
 
-    public async Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken)
+    public Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken) =>
+        FetchCoreAsync(role, fresh: false, cancellationToken);
+
+    public Task<SourceFetchResult> FetchFreshAsync(JobRole role, CancellationToken cancellationToken) =>
+        FetchCoreAsync(role, fresh: true, cancellationToken);
+
+    private async Task<SourceFetchResult> FetchCoreAsync(
+        JobRole role,
+        bool fresh,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -45,7 +56,7 @@ public sealed class HelloWorldSource : IJobSource
             {
                 try
                 {
-                    return await GetCardsAsync(category, cancellationToken);
+                    return await GetCardsAsync(category, fresh, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -70,11 +81,12 @@ public sealed class HelloWorldSource : IJobSource
                 return SourceFetchResult.Empty(error: "HelloWorld nije vratio čitljive oglase.");
             }
 
+            // The category pages are already sorted by posting time, so keep
+            // that order instead of trusting numeric IDs to be chronological.
             var selected = allCards
                 .Where(card => TechRelevance.IsTech(card.Title))
                 .Where(card => role.Matches(card.Title))
-                .OrderByDescending(card => card.NumericId)
-                .Take(DetailLimit)
+                .Take(fresh ? FreshDetailLimit : DetailLimit)
                 .ToList();
 
             if (selected.Count == 0)
@@ -120,9 +132,12 @@ public sealed class HelloWorldSource : IJobSource
         }
     }
 
-    private async Task<IReadOnlyList<Card>> GetCardsAsync(string category, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<Card>> GetCardsAsync(
+        string category,
+        bool fresh,
+        CancellationToken cancellationToken)
     {
-        var cacheKey = $"hw:list:{category}";
+        var cacheKey = fresh ? $"hw:fresh-list:{category}" : $"hw:list:{category}";
 
         if (_cache.TryGetValue(cacheKey, out List<Card>? cached) && cached is not null)
         {
@@ -144,7 +159,7 @@ public sealed class HelloWorldSource : IJobSource
             var html = await GetStringAsync(url, cancellationToken, timeoutSeconds: 5);
             var cards = ParseCards(html);
 
-            _cache.Set(cacheKey, cards, ListingTtl);
+            _cache.Set(cacheKey, cards, fresh ? FreshListingTtl : ListingTtl);
             return cards;
         }
         finally

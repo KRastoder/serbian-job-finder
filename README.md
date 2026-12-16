@@ -31,10 +31,10 @@ dotnet test serbian-job-finder.slnx
 | **8 Sources** | 4 local (Infostud, HelloWorld, Joberty, LinkedIn) + 4 remote (Jooble, We Work Remotely, Remote OK, Jobicy) |
 | **Serbia-Native Filters** | Role, city (`Beograd`, `Novi Sad`, `Niš`, `Kragujevac`), `Remote`, `Inostranstvo`; work mode `Remote` / `Hibrid` / `Na lokaciji`; level; posted within 24h – 1 year |
 | **Smart Matching** | Cyrillic ↔ Latin transliteration and diacritic folding for titles, skills, cities, levels, and dedupe |
-| **Live Updates** | Auto-refresh every minute; **Osveži** answers instantly from cache and refreshes in the background; **Novo** badge only for newly arriving jobs with a real posted date |
+| **Live Updates** | 24h view polls every 30s and uses a short-lived fresh lane with newest-first sorting; other views refresh every minute. **Osveži** answers instantly from cache and refreshes in the background; **Novo** badge only for newly arriving jobs with a real posted date |
 | **Serbian UX** | Latin-script labels, Serbian pluralization (`1 pozicija`, `2 pozicije`, `5 pozicija`), deterministic dates (`Danas`, `Juče`, `Pre 3 dana`, `Do 15. jan.`), one-click empty-state recovery buttons |
 | **Dark/Light Mode** | System-aware, persisted, no gradients — clean editorial design |
-| **Server-Side Filtering** | 365-day snapshot cached per role; level, date, location, and work-mode filters are applied server-side from the cached snapshot |
+| **Server-Side Filtering** | Separate 365-day and 24h snapshots cached per role; level, date, location, and work-mode filters are applied server-side from the cached snapshot |
 | **Trustworthy Data** | Expired postings hidden, normalized dedupe across legal suffixes, estimated Joberty dates shown as `≈` (never „Novo”), normalized Serbian salaries (`neto 1.200–1.500 EUR / mesec`) |
 | **Remote Eligibility** | Worldwide / Europe / EMEA remote roles are kept; country-locked and EU-only / EU-work-authorization roles are filtered out |
 | **Health Endpoint** | `GET /api/health` reports per-source status, counts, and failure history from memory |
@@ -44,29 +44,35 @@ dotnet test serbian-job-finder.slnx
 ## Architecture
 
 ### Why No Database?
-The app answers *"what's fresh right now?"* — live public data. A database adds writes, migrations, and stale rows without speed gains. Instead: **short-lived in-memory caches** per source (4–30 min) + a 2-minute **combined role snapshot** (kept 20 min). Background refresh and startup warmup keep it warm.
+The app answers *"what's fresh right now?"* — live public data. A database adds writes, migrations, and stale rows without speed gains. Instead: **short-lived in-memory caches** per source + a **combined role snapshot** (45s fresh for the 24h lane, 2 min for the full view, kept 20 min). Background refresh and startup warmup keep it warm.
 
 ### Cache Layers
 ```
-┌─────────────────────────────────────────────────────────────┐
-│  Combined Role Snapshot (2 min fresh / 20 min TTL)          │
-│  ├── Infostud (5 min)      ├── HelloWorld (4 min + 12h)    │
-│  ├── Joberty (10 min)      ├── LinkedIn (30 min + 10m)     │
-│  ├── WeWorkRemotely (10m)  ├── Remote OK (4 min)           │
-│  └── Jobicy (10 min)       └── Jooble (on-demand)          │
-└─────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│  Full Snapshot (2 min fresh / 20 min TTL)                        │
+│  └── sources use their regular, broader query and cache          │
+│                                                                  │
+│  24h Fresh Snapshot (45s fresh / 20 min TTL)                     │
+│  └── sources with IFreshJobSource fetch only the newest page     │
+│                                                                  │
+│  Per-source caches                                               │
+│  ├── Infostud (2 min, fresh 90s)  ├── HelloWorld (2 min + 12h)   │
+│  ├── Joberty (3 min)              ├── LinkedIn (15 min + 10m)    │
+│  ├── WeWorkRemotely (4 min)       ├── Remote OK (2 min)          │
+│  └── Jobicy (4 min)               └── Jooble (2 min per role)    │
+└──────────────────────────────────────────────────────────────────┘
 ```
-A source that errors is skipped for 2 minutes (failure cooldown) instead of stalling every role rebuild against its timeout. Disabled sources (Jooble without an API key) are not retried and are reported as informational in `/api/health`.
+The 24h lane asks only for recent listings: Infostud uses `vreme_postavljanja=7` page 1, HelloWorld reads just the newest category page and fetches 12 details, and LinkedIn uses `f_TPR=r86400&sortBy=DD`. Sources without `IFreshJobSource` fall back to their normal fetch. This keeps board traffic light enough for 30–90s caches. A source that errors is skipped for 2 minutes (failure cooldown) instead of stalling every role rebuild against its timeout. Disabled sources (Jooble without an API key) are not retried and are reported as informational in `/api/health`.
 
 ### Request Flow
 1. **Client** → `GET /api/jobs?role=backend&location=beograd&work=hybrid&levels=senior&days=7`
-2. **API** checks combined role snapshot cache
-   - Fresh (< 2 min) and no `refresh=true` → filter from cache and return instantly
-   - Stale or `refresh=true` → return cached immediately + trigger one background refresh (or the fresh result directly if the refresh finishes synchronously from warm source caches); the client follows up every 2s (up to 6 times) while `refreshing` is true
+2. **API** picks the full or 24h snapshot cache for the role
+   - Fresh and no `refresh=true` → filter from cache and return instantly
+   - Stale or `refresh=true` → return cached immediately + trigger one background refresh (or the fresh result directly if the refresh finishes synchronously from warm source caches); the client follows up every 2s (up to 15 times) while `refreshing` is true
    - Missing → parallel fetch all 8 sources → clean, filter, dedupe → cache → return
-3. **Client** polls every 60s (tab visible only); UI swaps only when the job set changes
+3. **Client** polls every 30s in the 24h view and every 60s otherwise (tab visible only), sending `refresh=true` in the live lane; UI swaps only when the job set changes
 
-Each snapshot keeps up to 500 active jobs from the last 365 days. `/api/jobs` returns every matching job in local-first order (local city jobs, then local listings abroad, then remote boards, newest first inside each group); the browser renders them in chunks of 60 instead of dropping the tail.
+Each snapshot keeps up to 500 active jobs from the last 365 days. `/api/jobs` returns every matching job. The default order is local-first (local city jobs, then local listings abroad, then remote boards, newest first inside each group); `sort=newest` orders strictly by posted date and is the default for the 24h view. Estimated Joberty dates sort after real dates. The browser renders results in chunks of 60 instead of dropping the tail.
 
 ### Data Quality Rules
 - **Expiry:** jobs with `validThrough < now` are dropped when the snapshot is built and again when each response is composed.
@@ -97,7 +103,7 @@ WebApplication1/
 │   ├── JobSourceCatalog.cs       # Local source IDs
 │   └── SerbianText.cs            # Cyrillic→Latin fold, diacritic stripping, token-safe normalize
 ├── Services/
-│   ├── IJobSource.cs             # Source contract: Id, Label, FetchAsync (registration order = display order)
+│   ├── IJobSource.cs             # Source contract: Id, Label, FetchAsync + optional IFreshJobSource
 │   ├── JobSearchService.cs       # Parallel fetch, snapshot rules, cache, SWR refresh, cooldown, health
 │   ├── JobDedupe.cs              # Cross-board dedupe key + legal-suffix stripping
 │   ├── JobRules.cs               # Pure active/expired and „Novo” rules
@@ -105,7 +111,7 @@ WebApplication1/
 │   ├── HelloWorldSource.cs       # Category pages + JSON-LD detail fetch
 │   ├── InfostudSource.cs         # Next.js __NEXT_DATA__ payload
 │   ├── JobertySource.cs          # Public JSON API (backend.joberty.com)
-│   ├── LinkedInSource.cs         # Guest job cards (5 queries, spaced, 30m cache + 10m rate-limit cooldown)
+│   ├── LinkedInSource.cs         # Guest job cards (5 queries, spaced, 15m cache, 3m fresh + 10m cooldown)
 │   ├── JoobleSource.cs           # Official API (requires key)
 │   ├── WeWorkRemotelySource.cs   # 7 RSS feeds
 │   ├── RemoteOkSource.cs         # Public JSON API
@@ -116,7 +122,7 @@ WebApplication1/
     └── js/
         ├── theme.js              # Pre-paint theme bootstrap (external so CSP allows no inline scripts)
         └── app.js                # Search, filters, Serbian plurals/dates, polling, update
-WebApplication1.Tests/            # xUnit tests for pure logic + JobSearchService (356 tests)
+WebApplication1.Tests/            # xUnit tests for pure logic + JobSearchService (358 tests)
 serbian-job-finder.slnx           # Solution including app + tests
 ```
 
@@ -140,26 +146,28 @@ serbian-job-finder.slnx           # Solution including app + tests
 | `location` | `sve` (default), `beograd`, `novi-sad`, `nis`, `kragujevac`, `remote`, `inostranstvo` (unknown falls back to `sve`) |
 | `work` | `sve` (default), `remote`, `hybrid`, `onsite` (unknown falls back to `sve`) |
 | `levels` | CSV of `intern`, `junior`, `medior`, `senior` (missing/empty/all four = no filter) |
-| `days` | `1`, `7`, `14`, `30` (default), `365` |
+| `days` | `1`, `7`, `14`, `30` (default), `365`; `1` selects the 24h fresh lane |
+| `sort` | `local` (default), `newest`; `newest` orders by posted date across sources (estimated dates last) |
 | `refresh` | `true` to trigger a background refresh |
 
 **Job fields:** `id`, `title`, `company`, `location`, `workMode`, `url`, `sourceId`, `sourceLabel`, `postedAt`, `postedAtEstimated`, `validThrough`, `salary`, `tags`, `seniority`, `isNew`.
 
 **`/api/health` response:** `status` is `starting` (no source checked yet), `ok`, or `degraded` (any enabled source currently failing). Each entry in `sources` carries `id`, `label`, `ok`, `enabled`, `count`, `message`, `lastCheckedAt`, `lastSuccessAt`, `successCount`, `failureCount`. A disabled source (Jooble without a key) is `enabled: false`, `ok: true` and does not degrade the overall status. The last failure stays visible until a real fetch succeeds again; cached failure-cooldown results do not overwrite it.
 
-**UI preferences:** `role`, `location`, `work`, `levels`, `days` are mirrored into the URL query string and (only preferences) `localStorage` keys `sjf-role`, `sjf-location`, `sjf-work`, `sjf-levels`, `sjf-days`, `sjf-theme`.
+**UI preferences:** `role`, `location`, `work`, `sort`, `levels`, `days` are mirrored into the URL query string and (only preferences) `localStorage` keys `sjf-role`, `sjf-location`, `sjf-work`, `sjf-sort`, `sjf-levels`, `sjf-days`, `sjf-theme`.
 
 ---
 
 ## Adding a Source
 
 1. Create `NewSource.cs` implementing `IJobSource`: `Id`, `Label`, and `FetchAsync(JobRole, CancellationToken) → Task<SourceFetchResult>`, and cache its results in `IMemoryCache`. Return Serbian user-facing error messages (they are displayed directly in the UI) and use `JobDedupe.UnlistedCompany` for missing companies.
-2. Register it in `Program.cs` in the position it should occupy in `/api/health` and the source chips: `builder.Services.AddSingleton<IJobSource, NewSource>()`. `JobSearchService` fans out every registered `IJobSource` in parallel; no other backend registration is needed.
-3. If it is a Serbian board, add its source ID to `JobSourceCatalog.LocalSourceIds` (`Roles/JobSourceCatalog.cs`) and to `SourcePriority` in `JobSearchService.cs`.
-4. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules.
-5. Add the source to the `SOURCES` array in `js/app.js` (used for loading chips; results render all sources returned by the API).
-6. Optionally add a link in the footer in `index.html`.
-7. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
+2. If the board can cheaply return only its newest listings, also implement `IFreshJobSource` (`FetchFreshAsync`). The 24h view calls that instead of the full fetch; otherwise it falls back to `FetchAsync`.
+3. Register it in `Program.cs` in the position it should occupy in `/api/health` and the source chips: `builder.Services.AddSingleton<IJobSource, NewSource>()`. `JobSearchService` fans out every registered `IJobSource` in parallel; no other backend registration is needed.
+4. If it is a Serbian board, add its source ID to `JobSourceCatalog.LocalSourceIds` (`Roles/JobSourceCatalog.cs`) and to `SourcePriority` in `JobSearchService.cs`.
+5. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules.
+6. Add the source to the `SOURCES` array in `js/app.js` (used for loading chips; results render all sources returned by the API).
+7. Optionally add a link in the footer in `index.html`.
+8. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
 
 ---
 
@@ -177,7 +185,7 @@ Without a key, Jooble shows as `isklj.` in the UI, `enabled: false` in `/api/hea
 
 ## Tests
 
-`WebApplication1.Tests` is an xUnit project (`net10.0`, 356 tests) covering the pure logic — `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `SeniorityClassifier`, `SalaryFormatter`, `JobRules` (expiry and „Novo” rules) — plus `JobicySource` parsing and `JobSearchService` behavior with fake `IJobSource`s and a manual `TimeProvider`: snapshot quality rules, dedupe priority, local-first ordering, server-side filters and source counts, fresh-cache hits, stale-while-revalidate single-flight refresh, failure cooldown, health states (starting/ok/degraded/disabled), and `RefreshNowAsync`.
+`WebApplication1.Tests` is an xUnit project (`net10.0`, 358 tests) covering the pure logic - `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `SeniorityClassifier`, `SalaryFormatter`, `JobRules` (expiry and „Novo” rules) - plus `JobicySource` parsing and `JobSearchService` behavior with fake `IJobSource`s and a manual `TimeProvider`: snapshot quality rules, dedupe priority, local-first and newest-first ordering, the 24h fresh lane vs. the full snapshot, server-side filters and source counts, fresh-cache hits, stale-while-revalidate single-flight refresh, failure cooldown, health states (starting/ok/degraded/disabled), and `RefreshNowAsync`.
 
 ```bash
 dotnet test serbian-job-finder.slnx

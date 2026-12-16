@@ -29,7 +29,7 @@ public sealed class WeWorkRemotelySource : IJobSource
         "remote-product-jobs"
     ];
 
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(4);
     private static readonly TimeSpan MaxAge = TimeSpan.FromDays(365);
 
     private readonly IHttpClientFactory _httpClientFactory;

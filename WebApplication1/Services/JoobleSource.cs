@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
 using SerbianJobFinder.Formatting;
 using SerbianJobFinder.Models;
 using SerbianJobFinder.Roles;
@@ -15,18 +16,22 @@ public sealed class JoobleSource : IJobSource
 
     private const string ErrorMessage =
         "Dodaj besplatan Jooble API ključ da uključiš Jooble rezultate. Vidi README.md.";
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;
+    private readonly IMemoryCache _cache;
     private readonly ILogger<JoobleSource> _logger;
 
     public JoobleSource(
         IHttpClientFactory httpClientFactory,
         IConfiguration configuration,
+        IMemoryCache cache,
         ILogger<JoobleSource> logger)
     {
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
+        _cache = cache;
         _logger = logger;
     }
 
@@ -42,6 +47,13 @@ public sealed class JoobleSource : IJobSource
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             return SourceFetchResult.Empty(enabled: false, error: ErrorMessage);
+        }
+
+        var cacheKey = $"jooble:jobs:v1:{role.Id}";
+
+        if (_cache.TryGetValue(cacheKey, out SourceFetchResult? cached) && cached is not null)
+        {
+            return cached;
         }
 
         try
@@ -82,7 +94,9 @@ public sealed class JoobleSource : IJobSource
             }
 
             var jobs = ParseJobs(body, role);
-            return new SourceFetchResult(jobs);
+            var result = new SourceFetchResult(jobs);
+            _cache.Set(cacheKey, result, CacheTtl);
+            return result;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -150,14 +164,12 @@ public sealed class JoobleSource : IJobSource
                 Tags = [],
                 Seniority = SeniorityClassifier.Detect(title)
             });
-
-            if (jobs.Count >= 20)
-            {
-                break;
-            }
         }
 
-        return jobs;
+        return jobs
+            .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+            .Take(20)
+            .ToList();
     }
 
     private static string StableId(string link)

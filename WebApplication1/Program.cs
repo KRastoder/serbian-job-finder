@@ -112,6 +112,7 @@ app.MapGet("/api/jobs", async (
     string? location,
     string? work,
     int? days,
+    string? sort,
     bool? refresh,
     JobSearchService search,
     HttpContext http,
@@ -132,6 +133,9 @@ app.MapGet("/api/jobs", async (
     var locationId = JobLocationCatalog.NormalizeId(location);
     var workId = WorkModeCatalog.NormalizeId(work);
     var window = days is 1 or 7 or 14 or 30 or 365 ? days.Value : 30;
+    var newestFirst = sort is not null
+        && (sort.Equals("newest", StringComparison.OrdinalIgnoreCase)
+            || sort.Equals("najnovije", StringComparison.OrdinalIgnoreCase));
     var result = await search.SearchAsync(
         resolved,
         levelFilter,
@@ -139,6 +143,7 @@ app.MapGet("/api/jobs", async (
         workId,
         window,
         refresh == true,
+        newestFirst,
         cancellationToken);
 
     // Polling must always reach the server so the live view can pick up new

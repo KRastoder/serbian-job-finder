@@ -16,3 +16,14 @@ public interface IJobSource
 
     Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// Optional capability for boards that can be queried more cheaply for the
+/// newest listings. The 24h view uses this lane with a much shorter cache and
+/// a targeted first-page query; boards without it fall back to
+/// <see cref="IJobSource.FetchAsync"/>.
+/// </summary>
+public interface IFreshJobSource
+{
+    Task<SourceFetchResult> FetchFreshAsync(JobRole role, CancellationToken cancellationToken);
+}

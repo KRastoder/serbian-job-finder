@@ -41,7 +41,7 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), infostud, wwr);
 
         var result = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.False(result.Cached);
         Assert.False(result.Refreshing);
@@ -95,6 +95,7 @@ public sealed class JobSearchServiceTests
             "sve",
             7,
             forceRefresh: false,
+            newestFirst: false,
             CancellationToken.None);
 
         Assert.Equal(["infostud:senior"], beogradSenior.Jobs.Select(job => job.Id));
@@ -107,6 +108,7 @@ public sealed class JobSearchServiceTests
             "remote",
             7,
             forceRefresh: false,
+            newestFirst: false,
             CancellationToken.None);
 
         Assert.Equal(["wwr:senior"], remoteSenior.Jobs.Select(job => job.Id));
@@ -124,7 +126,7 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), source);
 
         var first = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.False(first.Cached);
         Assert.False(first.Refreshing);
@@ -134,7 +136,7 @@ public sealed class JobSearchServiceTests
         time.Advance(TimeSpan.FromSeconds(30));
 
         var second = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.True(second.Cached);
         Assert.False(second.Refreshing);
@@ -168,13 +170,13 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), source);
 
         var initial = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
         Assert.Single(initial.Jobs);
 
         time.Advance(TimeSpan.FromMinutes(3));
 
         var stale = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.True(stale.Cached);
         Assert.True(stale.Refreshing);
@@ -184,7 +186,7 @@ public sealed class JobSearchServiceTests
 
         // A second caller while the refresh is running joins the same refresh.
         var duringRefresh = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.True(duringRefresh.Cached);
         Assert.True(duringRefresh.Refreshing);
@@ -195,7 +197,7 @@ public sealed class JobSearchServiceTests
         var refreshed = await WaitForAsync(async () =>
         {
             var response = await service.SearchAsync(
-                AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+                AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
             return response.Jobs.Count == 2 ? response : null;
         });
 
@@ -220,7 +222,7 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), failing, healthy);
 
         var first = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.Single(first.Jobs);
         Assert.Equal(1, failing.Calls);
@@ -247,7 +249,7 @@ public sealed class JobSearchServiceTests
         // Building another role's snapshot inside the cooldown must skip the
         // failed board instead of paying its timeout again.
         await service.SearchAsync(
-            FrontendRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            FrontendRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.Equal(1, failing.Calls);
         Assert.Equal(2, healthy.Calls);
@@ -268,7 +270,7 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), throwing);
 
         var result = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         Assert.Empty(result.Jobs);
         var source = Assert.Single(result.Sources);
@@ -316,7 +318,7 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), disabled);
 
         var result = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
 
         var status = Assert.Single(result.Sources);
         Assert.False(status.Enabled);
@@ -349,7 +351,7 @@ public sealed class JobSearchServiceTests
         var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), source);
 
         var initial = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
         Assert.Single(initial.Jobs);
 
         Volatile.Write(ref version, 1);
@@ -361,10 +363,86 @@ public sealed class JobSearchServiceTests
         Assert.Equal(2, source.Calls);
 
         var cached = await service.SearchAsync(
-            AllRole, null, null, null, 30, forceRefresh: false, CancellationToken.None);
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
         Assert.True(cached.Cached);
         Assert.Equal(2, cached.Jobs.Count);
         Assert.Equal(2, source.Calls);
+    }
+
+    [Fact]
+    public async Task SearchAsync_24hView_UsesFreshLaneAndSeparateSnapshotFromFullView()
+    {
+        var time = new ManualTimeProvider(Now);
+        var fullJob = Job("infostud:full", "Older Backend Engineer", "Acme", "infostud",
+            postedAt: Now.AddDays(-2));
+        var freshJob = Job("infostud:fresh", "Same Day Backend Engineer", "Acme", "infostud",
+            postedAt: Now.AddHours(-1));
+
+        var source = new FakeJobSource(
+            "infostud",
+            "Infostud",
+            (_, _) => Task.FromResult(new SourceFetchResult([fullJob])),
+            (_, _) => Task.FromResult(new SourceFetchResult([freshJob])));
+        var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), source);
+
+        var fresh = await service.SearchAsync(
+            AllRole, null, null, null, 1, forceRefresh: false, newestFirst: true, CancellationToken.None);
+
+        Assert.Equal(["infostud:fresh"], fresh.Jobs.Select(job => job.Id));
+        Assert.Equal(0, source.Calls);
+        Assert.Equal(1, source.FreshCalls);
+
+        var full = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
+
+        Assert.Equal(["infostud:full"], full.Jobs.Select(job => job.Id));
+        Assert.Equal(1, source.Calls);
+        Assert.Equal(1, source.FreshCalls);
+
+        // Back to the 24h view: it must still have its own warm snapshot.
+        var freshAgain = await service.SearchAsync(
+            AllRole, null, null, null, 1, forceRefresh: false, newestFirst: true, CancellationToken.None);
+
+        Assert.True(freshAgain.Cached);
+        Assert.Equal(["infostud:fresh"], freshAgain.Jobs.Select(job => job.Id));
+        Assert.Equal(1, source.FreshCalls);
+    }
+
+    [Fact]
+    public async Task SearchAsync_NewestFirst_OrdersRealRecentJobsFirstAndEstimatedLast()
+    {
+        var time = new ManualTimeProvider(Now);
+        var remote = Source(
+            "wwr",
+            "We Work Remotely",
+            Job("wwr:new", "Remote Frontend Engineer", "Globex", "wwr",
+                postedAt: Now.AddMinutes(-30), location: "Worldwide", workMode: "Remote"));
+        var local = Source(
+            "infostud",
+            "Infostud",
+            Job("infostud:local", "Local Backend Engineer", "Acme", "infostud",
+                postedAt: Now.AddHours(-2), location: "Beograd", workMode: "On-site"));
+        var estimated = Source(
+            "joberty",
+            "Joberty",
+            Job("joberty:estimated", "Estimated Software Engineer", "Beta", "joberty",
+                postedAt: Now.AddMinutes(-10), location: "Beograd", estimated: true));
+        var service = CreateService(
+            time, new MemoryCache(new MemoryCacheOptions()), remote, local, estimated);
+
+        var newest = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: true, CancellationToken.None);
+
+        Assert.Equal(
+            ["wwr:new", "infostud:local", "joberty:estimated"],
+            newest.Jobs.Select(job => job.Id));
+
+        var localFirst = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
+
+        Assert.Equal(
+            ["joberty:estimated", "infostud:local", "wwr:new"],
+            localFirst.Jobs.Select(job => job.Id));
     }
 
     private static JobSearchService CreateService(
@@ -438,19 +516,23 @@ public sealed class JobSearchServiceTests
         }
     }
 
-    private sealed class FakeJobSource : IJobSource
+    private sealed class FakeJobSource : IJobSource, IFreshJobSource
     {
         private readonly Func<JobRole, CancellationToken, Task<SourceFetchResult>> _fetch;
+        private readonly Func<JobRole, CancellationToken, Task<SourceFetchResult>>? _fetchFresh;
         private int _calls;
+        private int _freshCalls;
 
         public FakeJobSource(
             string id,
             string label,
-            Func<JobRole, CancellationToken, Task<SourceFetchResult>> fetch)
+            Func<JobRole, CancellationToken, Task<SourceFetchResult>> fetch,
+            Func<JobRole, CancellationToken, Task<SourceFetchResult>>? fetchFresh = null)
         {
             Id = id;
             Label = label;
             _fetch = fetch;
+            _fetchFresh = fetchFresh;
         }
 
         public string Id { get; }
@@ -459,10 +541,18 @@ public sealed class JobSearchServiceTests
 
         public int Calls => Volatile.Read(ref _calls);
 
+        public int FreshCalls => Volatile.Read(ref _freshCalls);
+
         public Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _calls);
             return _fetch(role, cancellationToken);
+        }
+
+        public Task<SourceFetchResult> FetchFreshAsync(JobRole role, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _freshCalls);
+            return (_fetchFresh ?? _fetch)(role, cancellationToken);
         }
     }
 

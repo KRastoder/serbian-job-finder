@@ -15,6 +15,9 @@ public sealed class JobSearchService
     // instantly while a background refresh checks the boards again. The client
     // polls every minute, so users see fresh data without waiting on it.
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(2);
+    // The 24h lane is designed to feel live: snapshots are rebuilt much more
+    // often, while targeted source caches keep the actual board traffic light.
+    private static readonly TimeSpan FreshLaneFor = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan KeepFor = TimeSpan.FromMinutes(20);
     // A board that just failed is retried after this cooldown, so one dead
     // endpoint cannot stall every role rebuild against the same timeout.
@@ -49,24 +52,28 @@ public sealed class JobSearchService
         string? work,
         int days,
         bool forceRefresh,
+        bool newestFirst,
         CancellationToken cancellationToken)
     {
         days = Math.Clamp(days, 1, MaxAgeDays);
         var locationId = JobLocationCatalog.NormalizeId(location);
         var workId = WorkModeCatalog.NormalizeId(work);
-        var cacheKey = $"search:v4:{role.Id}";
+        var fresh = days <= 1;
+        var cacheKey = $"search:v5:{role.Id}:{(fresh ? "fresh" : "full")}";
+        var freshFor = fresh ? FreshLaneFor : FreshFor;
 
         if (_cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
             && cached is not null)
         {
-            if (!forceRefresh && _time.GetUtcNow() - cached.FetchedAt < FreshFor)
+            if (!forceRefresh && _time.GetUtcNow() - cached.FetchedAt < freshFor)
             {
-                if (IsRefreshing(role.Id))
+                if (IsRefreshing(cacheKey))
                 {
                     // A background refresh is still running from a previous
                     // stale or manual refresh; keep polling clients informed.
                     return Compose(
-                        cached, role, levels, locationId, workId, days, cached: true, refreshing: true);
+                        cached, role, levels, locationId, workId, days, newestFirst,
+                        cached: true, refreshing: true);
                 }
 
                 // Pick up a snapshot that may have just finished refreshing.
@@ -76,19 +83,21 @@ public sealed class JobSearchService
                 }
 
                 return Compose(
-                    cached, role, levels, locationId, workId, days, cached: true, refreshing: false);
+                    cached, role, levels, locationId, workId, days, newestFirst,
+                    cached: true, refreshing: false);
             }
 
             // Stale-while-revalidate: return the cached snapshot immediately
             // and let a single background task rebuild it. This also covers
             // explicit refreshes, so a search never waits on slow boards.
-            var refresh = StartRefresh(role, cacheKey);
+            var refresh = StartRefresh(role, cacheKey, fresh);
             Observe(refresh);
 
             if (refresh.IsCompletedSuccessfully)
             {
                 return Compose(
-                    refresh.Result, role, levels, locationId, workId, days, cached: false, refreshing: false);
+                    refresh.Result, role, levels, locationId, workId, days, newestFirst,
+                    cached: false, refreshing: false);
             }
 
             return Compose(
@@ -98,17 +107,19 @@ public sealed class JobSearchService
                 locationId,
                 workId,
                 days,
+                newestFirst,
                 cached: true,
                 refreshing: !refresh.IsCompleted);
         }
 
-        var task = StartRefresh(role, cacheKey);
+        var task = StartRefresh(role, cacheKey, fresh);
 
         try
         {
             var snapshot = await task.WaitAsync(cancellationToken);
             return Compose(
-                snapshot, role, levels, locationId, workId, days, cached: false, refreshing: false);
+                snapshot, role, levels, locationId, workId, days, newestFirst,
+                cached: false, refreshing: false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -123,8 +134,8 @@ public sealed class JobSearchService
     /// </summary>
     public async Task<JobSearchResponse> RefreshNowAsync(JobRole role, CancellationToken cancellationToken)
     {
-        var cacheKey = $"search:v4:{role.Id}";
-        var task = StartRefresh(role, cacheKey);
+        var cacheKey = $"search:v5:{role.Id}:full";
+        var task = StartRefresh(role, cacheKey, fresh: false);
         var snapshot = await task.WaitAsync(cancellationToken);
         return Compose(
             snapshot,
@@ -133,6 +144,7 @@ public sealed class JobSearchService
             JobLocationCatalog.All,
             WorkModeCatalog.All,
             MaxAgeDays,
+            newestFirst: false,
             cached: false,
             refreshing: false);
     }
@@ -186,38 +198,39 @@ public sealed class JobSearchService
         return new HealthResponse(status, now, sources);
     }
 
-    private bool IsRefreshing(string roleId) =>
-        _refreshes.TryGetValue(roleId, out var refresh)
+    private bool IsRefreshing(string cacheKey) =>
+        _refreshes.TryGetValue(cacheKey, out var refresh)
         && refresh.IsValueCreated
         && !refresh.Value.IsCompleted;
 
-    private Task<SearchSnapshot> StartRefresh(JobRole role, string cacheKey)
+    private Task<SearchSnapshot> StartRefresh(JobRole role, string cacheKey, bool fresh)
     {
         var lazy = _refreshes.GetOrAdd(
-            role.Id,
+            cacheKey,
             _ => new Lazy<Task<SearchSnapshot>>(
-                () => RefreshAndCacheAsync(role, cacheKey),
+                () => RefreshAndCacheAsync(role, cacheKey, fresh),
                 LazyThreadSafetyMode.ExecutionAndPublication));
 
         return lazy.Value;
     }
 
-    private async Task<SearchSnapshot> RefreshAndCacheAsync(JobRole role, string cacheKey)
+    private async Task<SearchSnapshot> RefreshAndCacheAsync(JobRole role, string cacheKey, bool fresh)
     {
         try
         {
-            var snapshot = await BuildSnapshotAsync(role, _stopping);
+            var snapshot = await BuildSnapshotAsync(role, fresh, _stopping);
             _cache.Set(cacheKey, snapshot, KeepFor);
             return snapshot;
         }
         finally
         {
-            _refreshes.TryRemove(role.Id, out _);
+            _refreshes.TryRemove(cacheKey, out _);
         }
     }
 
     private async Task<SearchSnapshot> BuildSnapshotAsync(
         JobRole role,
+        bool fresh,
         CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
@@ -228,7 +241,9 @@ public sealed class JobSearchService
             .Select(source => SafeFetchAsync(
                 source.Id,
                 source.Label,
-                () => source.FetchAsync(role, cancellationToken),
+                () => fresh && source is IFreshJobSource freshSource
+                    ? freshSource.FetchFreshAsync(role, cancellationToken)
+                    : source.FetchAsync(role, cancellationToken),
                 cancellationToken))
             .ToArray();
 
@@ -292,24 +307,34 @@ public sealed class JobSearchService
         string locationId,
         string workId,
         int days,
+        bool newestFirst,
         bool cached,
         bool refreshing)
     {
         var now = _time.GetUtcNow();
         var cutoff = now.AddDays(-days);
 
-        // Return the whole filtered snapshot, in the same local-first order
-        // used to build it: Serbian city jobs lead, then local listings abroad,
-        // then remote boards, newest first inside each group. The browser
-        // renders this list in chunks instead of silently dropping the tail.
-        var jobs = snapshot.Jobs
+        // Return the whole filtered snapshot. The default is local-first:
+        // Serbian city jobs lead, then local listings abroad, then remote
+        // boards, newest first inside each group. "newestFirst" is the live
+        // mode used for 24h searches so a fresh remote post is not buried
+        // under older local posts; estimated dates never outrank real ones.
+        var filtered = snapshot.Jobs
             .Where(job => JobRules.IsActive(job, now, cutoff))
             .Where(job => levels is null || levels.Contains(job.Seniority))
             .Where(job => JobLocationCatalog.Matches(job, locationId))
-            .Where(job => WorkModeCatalog.Matches(job, workId))
-            .OrderByDescending(LocalRelevance)
-            .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
-            .ThenByDescending(job => job.ValidThrough ?? DateTimeOffset.MinValue)
+            .Where(job => WorkModeCatalog.Matches(job, workId));
+
+        var jobs = (newestFirst
+                ? filtered
+                    .OrderBy(job => job.PostedAtEstimated)
+                    .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+                    .ThenByDescending(LocalRelevance)
+                    .ThenByDescending(job => job.ValidThrough ?? DateTimeOffset.MinValue)
+                : filtered
+                    .OrderByDescending(LocalRelevance)
+                    .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+                    .ThenByDescending(job => job.ValidThrough ?? DateTimeOffset.MinValue))
             .ToList();
 
         // Source chips count every matching listing, not only what fits in a

@@ -23,7 +23,7 @@ public sealed class JobertySource : IJobSource
     private const string ApiUrl =
         "https://backend.joberty.com/api/v1/jobs?page=0&pageSize=100&sort=created";
     private const int ListingDays = 30;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(3);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;

@@ -13,7 +13,7 @@ namespace SerbianJobFinder.Services;
 /// contains the posted date, salary, tags and work mode, so no detail requests
 /// are needed.
 /// </summary>
-public sealed partial class InfostudSource : IJobSource
+public sealed partial class InfostudSource : IJobSource, IFreshJobSource
 {
     public string Id => "infostud";
 
@@ -22,9 +22,12 @@ public sealed partial class InfostudSource : IJobSource
     private const string BaseUrl = "https://poslovi.infostud.com";
     private const string SearchUrl =
         BaseUrl + "/oglasi-za-posao?categories=5&vreme_postavljanja=365&sort=online_view_date&page=";
+    private const string FreshSearchUrl =
+        BaseUrl + "/oglasi-za-posao?categories=5&vreme_postavljanja=7&sort=online_view_date&page=";
     private const int PageSize = 30;
     private const int MaxPages = 5;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan FreshCacheTtl = TimeSpan.FromSeconds(90);
     private static readonly SemaphoreSlim Gate = new(3);
     private static readonly HashSet<string> RemoteOnlyLocations = new(StringComparer.Ordinal)
     {
@@ -50,14 +53,7 @@ public sealed partial class InfostudSource : IJobSource
         try
         {
             var allJobs = await GetAllJobsAsync(cancellationToken);
-            var jobs = allJobs
-                .Select(job => (Job: job, Taxonomy: BuildTaxonomy(job)))
-                .Where(item => RoleTaxonomy.IsTechRelevant(item.Job.Title, item.Taxonomy))
-                .Where(item => RoleTaxonomy.Matches(role, item.Job.Title, item.Taxonomy))
-                .Select(item => Map(item.Job, RoleTaxonomy.IsVerifiedTech(item.Taxonomy)))
-                .ToList();
-
-            return new SourceFetchResult(jobs);
+            return new SourceFetchResult(FilterForRole(role, allJobs));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -68,6 +64,55 @@ public sealed partial class InfostudSource : IJobSource
             _logger.LogWarning(exception, "Infostud fetch failed");
             return SourceFetchResult.Empty(error: "Infostud trenutno nije dostupan.");
         }
+    }
+
+    public async Task<SourceFetchResult> FetchFreshAsync(JobRole role, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var jobs = await GetFreshJobsAsync(cancellationToken);
+            return new SourceFetchResult(FilterForRole(role, jobs));
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Infostud fresh fetch failed");
+            return SourceFetchResult.Empty(error: "Infostud trenutno nije dostupan.");
+        }
+    }
+
+    private static List<JobPosting> FilterForRole(JobRole role, List<InfostudJob> allJobs) =>
+        allJobs
+            .Select(job => (Job: job, Taxonomy: BuildTaxonomy(job)))
+            .Where(item => RoleTaxonomy.IsTechRelevant(item.Job.Title, item.Taxonomy))
+            .Where(item => RoleTaxonomy.Matches(role, item.Job.Title, item.Taxonomy))
+            .Select(item => Map(item.Job, RoleTaxonomy.IsVerifiedTech(item.Taxonomy)))
+            .ToList();
+
+    private async Task<List<InfostudJob>> GetFreshJobsAsync(CancellationToken cancellationToken)
+    {
+        const string cacheKey = "infostud:fresh:jobs:v1";
+
+        if (_cache.TryGetValue(cacheKey, out List<InfostudJob>? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var page = await LoadPageAsync(1, required: true, cancellationToken, FreshSearchUrl);
+        var jobs = page.Jobs
+            .GroupBy(job => job.Url, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .ToList();
+
+        if (page.Loaded)
+        {
+            _cache.Set(cacheKey, jobs, FreshCacheTtl);
+        }
+
+        return jobs;
     }
 
     private async Task<List<InfostudJob>> GetAllJobsAsync(CancellationToken cancellationToken)
@@ -116,7 +161,8 @@ public sealed partial class InfostudSource : IJobSource
     private async Task<InfostudPage> LoadPageAsync(
         int page,
         bool required,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? searchUrl = null)
     {
         await Gate.WaitAsync(cancellationToken);
 
@@ -127,7 +173,7 @@ public sealed partial class InfostudSource : IJobSource
 
             var client = _httpClientFactory.CreateClient("jobs");
             using var response = await client.GetAsync(
-                SearchUrl + page.ToString(CultureInfo.InvariantCulture),
+                (searchUrl ?? SearchUrl) + page.ToString(CultureInfo.InvariantCulture),
                 HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token);
 

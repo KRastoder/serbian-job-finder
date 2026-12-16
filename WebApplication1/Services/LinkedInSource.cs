@@ -16,7 +16,7 @@ namespace SerbianJobFinder.Services;
 /// date, without requiring an account. Requests are sequential and cached so a
 /// personal, low-volume search does not look like a crawler.
 /// </summary>
-public sealed class LinkedInSource : IJobSource
+public sealed class LinkedInSource : IJobSource, IFreshJobSource
 {
     public string Id => "linkedin";
 
@@ -36,10 +36,14 @@ public sealed class LinkedInSource : IJobSource
         "manager"
     ];
 
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
+    // The 24h lane asks LinkedIn for one day sorted by date, so it can refresh
+    // much more often while staying within the guest endpoint's rate limits.
+    private static readonly TimeSpan FreshCacheTtl = TimeSpan.FromMinutes(3);
     // A pass where some queries were rate-limited is cached only briefly, so
     // the missing queries get another chance without hammering LinkedIn.
     private static readonly TimeSpan PartialCacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan FreshPartialCacheTtl = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan CooldownTtl = TimeSpan.FromMinutes(10);
     private static readonly SemaphoreSlim Gate = new(1);
 
@@ -57,11 +61,20 @@ public sealed class LinkedInSource : IJobSource
         _logger = logger;
     }
 
-    public async Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken)
+    public Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken) =>
+        FetchCoreAsync(role, fresh: false, cancellationToken);
+
+    public Task<SourceFetchResult> FetchFreshAsync(JobRole role, CancellationToken cancellationToken) =>
+        FetchCoreAsync(role, fresh: true, cancellationToken);
+
+    private async Task<SourceFetchResult> FetchCoreAsync(
+        JobRole role,
+        bool fresh,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var allJobs = await GetAllJobsAsync(cancellationToken);
+            var allJobs = await GetAllJobsAsync(fresh, cancellationToken);
 
             var jobs = allJobs
                 .Where(job => TechRelevance.IsTech(job.Title))
@@ -85,9 +98,11 @@ public sealed class LinkedInSource : IJobSource
         }
     }
 
-    private async Task<List<LinkedInJob>> GetAllJobsAsync(CancellationToken cancellationToken)
+    private async Task<List<LinkedInJob>> GetAllJobsAsync(
+        bool fresh,
+        CancellationToken cancellationToken)
     {
-        const string cacheKey = "linkedin:jobs:v1";
+        var cacheKey = fresh ? "linkedin:fresh:jobs:v1" : "linkedin:jobs:v1";
         const string cooldownKey = "linkedin:cooldown:v1";
 
         if (_cache.TryGetValue(cacheKey, out List<LinkedInJob>? cached) && cached is not null)
@@ -117,7 +132,7 @@ public sealed class LinkedInSource : IJobSource
 
             for (var index = 0; index < Queries.Length; index += 1)
             {
-                var result = await LoadQueryAsync(Queries[index], cancellationToken);
+                var result = await LoadQueryAsync(Queries[index], fresh, cancellationToken);
 
                 if (result.Loaded)
                 {
@@ -147,15 +162,18 @@ public sealed class LinkedInSource : IJobSource
                 .OrderByDescending(job => job.PostedAt)
                 .ToList();
 
-            var ttl = loaded == Queries.Length ? CacheTtl : PartialCacheTtl;
+            var ttl = loaded == Queries.Length
+                ? fresh ? FreshCacheTtl : CacheTtl
+                : fresh ? FreshPartialCacheTtl : PartialCacheTtl;
 
             if (loaded < Queries.Length)
             {
                 _logger.LogInformation(
-                    "LinkedIn loaded {Loaded}/{Total} guest queries; caching partial results for {Minutes} min",
+                    "LinkedIn loaded {Loaded}/{Total} guest queries; caching partial {Lane} results for {Seconds} s",
                     loaded,
                     Queries.Length,
-                    (int)ttl.TotalMinutes);
+                    fresh ? "fresh" : "full",
+                    (int)ttl.TotalSeconds);
             }
 
             _cache.Set(cacheKey, combined, ttl);
@@ -167,15 +185,19 @@ public sealed class LinkedInSource : IJobSource
         }
     }
 
-    private async Task<QueryResult> LoadQueryAsync(string query, CancellationToken cancellationToken)
+    private async Task<QueryResult> LoadQueryAsync(
+        string query,
+        bool fresh,
+        CancellationToken cancellationToken)
     {
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
 
+            var postedWithin = fresh ? "r86400" : "r2592000";
             var url = $"{SearchUrl}?keywords={Uri.EscapeDataString(query)}"
-                + "&location=Serbia&f_TPR=r2592000&start=0";
+                + $"&location=Serbia&f_TPR={postedWithin}&sortBy=DD&start=0";
 
             var client = _httpClientFactory.CreateClient("jobs");
             using var request = new HttpRequestMessage(HttpMethod.Get, url);

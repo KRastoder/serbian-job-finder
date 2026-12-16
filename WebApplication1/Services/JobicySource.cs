@@ -21,7 +21,7 @@ public sealed class JobicySource : IJobSource
 
     private const string ApiUrl = "https://jobicy.com/api/v2/remote-jobs";
     private static readonly string[] Geos = ["europe", "anywhere"];
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(4);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;

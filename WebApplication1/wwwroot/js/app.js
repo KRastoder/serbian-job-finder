@@ -1,11 +1,13 @@
 const AUTO_REFRESH_MS = 60_000;
+const LIVE_REFRESH_MS = 30_000;
 const REFRESH_FOLLOW_UP_MS = 2_000;
-const MAX_REFRESH_FOLLOW_UPS = 6;
+const MAX_REFRESH_FOLLOW_UPS = 15;
 const REQUEST_TIMEOUT_MS = 25_000;
 const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
 const DAY_OPTIONS = [1, 7, 14, 30, 365];
 const LOCATION_IDS = ["sve", "beograd", "novi-sad", "nis", "kragujevac", "remote", "inostranstvo"];
 const WORK_IDS = ["sve", "remote", "hybrid", "onsite"];
+const SORT_IDS = ["local", "newest"];
 const RENDER_CHUNK = 60;
 
 const LEVEL_LABELS = {
@@ -30,6 +32,11 @@ const WORK_LABELS = {
   remote: "Remote",
   hybrid: "Hibrid",
   onsite: "Na lokaciji"
+};
+
+const SORT_LABELS = {
+  local: "Lokalno prvo",
+  newest: "Najnovije prvo"
 };
 
 const WORK_MODE_LABELS = {
@@ -106,6 +113,7 @@ const elements = {
   role: document.querySelector("#role"),
   location: document.querySelector("#location"),
   work: document.querySelector("#work"),
+  sort: document.querySelector("#sort"),
   levelInputs: [...document.querySelectorAll('input[name="level"]')],
   dayInputs: [...document.querySelectorAll('input[name="days"]')],
   button: document.querySelector("#search-button"),
@@ -170,6 +178,7 @@ function storedPreferences() {
       role: window.localStorage.getItem("sjf-role"),
       location: window.localStorage.getItem("sjf-location"),
       work: window.localStorage.getItem("sjf-work"),
+      sort: window.localStorage.getItem("sjf-sort"),
       levels: window.localStorage.getItem("sjf-levels"),
       days: Number(window.localStorage.getItem("sjf-days"))
     };
@@ -185,11 +194,15 @@ function initialPreferences() {
   const levelValue = params.has("levels") ? params.get("levels") : stored.levels;
   const locationValue = params.has("location") ? params.get("location") : stored.location;
   const workValue = params.has("work") ? params.get("work") : stored.work;
+  const sortValue = params.has("sort")
+    ? params.get("sort")
+    : stored.sort || (dayValue === 1 ? "newest" : "local");
 
   return {
     role: params.get("role") || stored.role || "all",
     location: normalizeChoice(locationValue, LOCATION_IDS),
     work: normalizeChoice(workValue, WORK_IDS),
+    sort: normalizeChoice(sortValue, SORT_IDS),
     levels: normalizeLevels(levelValue),
     days: DAY_OPTIONS.includes(dayValue) ? dayValue : 30
   };
@@ -202,6 +215,7 @@ function applyPreferences(preferences) {
   elements.role.value = role;
   elements.location.value = normalizeChoice(preferences.location, LOCATION_IDS);
   elements.work.value = normalizeChoice(preferences.work, WORK_IDS);
+  elements.sort.value = normalizeChoice(preferences.sort, SORT_IDS);
 
   const selectedLevels = new Set(preferences.levels || []);
   elements.levelInputs.forEach((input) => {
@@ -227,13 +241,14 @@ function readQuery() {
     role: elements.role.value || "all",
     location: normalizeChoice(elements.location.value, LOCATION_IDS),
     work: normalizeChoice(elements.work.value, WORK_IDS),
+    sort: normalizeChoice(elements.sort.value, SORT_IDS),
     levels,
     days: checkedDays ? Number(checkedDays.value) : 30
   };
 }
 
 function queryKey(query) {
-  return `${query.role}|${query.location}|${query.work}|${query.days}|${query.levels.join(",")}`;
+  return `${query.role}|${query.location}|${query.work}|${query.sort}|${query.days}|${query.levels.join(",")}`;
 }
 
 function buildQueryString(query, refresh) {
@@ -241,6 +256,7 @@ function buildQueryString(query, refresh) {
     role: query.role,
     location: query.location,
     work: query.work,
+    sort: query.sort,
     days: String(query.days)
   });
 
@@ -261,6 +277,7 @@ function rememberQuery(query) {
     window.localStorage.setItem("sjf-days", String(query.days));
     window.localStorage.setItem("sjf-location", query.location);
     window.localStorage.setItem("sjf-work", query.work);
+    window.localStorage.setItem("sjf-sort", query.sort);
 
     if (query.levels.length > 0) {
       window.localStorage.setItem("sjf-levels", query.levels.join(","));
@@ -285,6 +302,12 @@ function rememberQuery(query) {
     url.searchParams.set("work", query.work);
   } else {
     url.searchParams.delete("work");
+  }
+
+  if (query.sort !== "local") {
+    url.searchParams.set("sort", query.sort);
+  } else {
+    url.searchParams.delete("sort");
   }
 
   if (query.levels.length > 0) {
@@ -317,6 +340,10 @@ function describeQuery(query) {
       : query.levels.map((level) => LEVEL_LABELS[level]).join(" · ")
   );
   parts.push(`objavljeno ${DAY_PHRASES[query.days] || DAY_PHRASES[30]}`);
+
+  if (query.sort === "newest") {
+    parts.push(SORT_LABELS.newest);
+  }
 
   return parts.join(" · ");
 }
@@ -868,7 +895,11 @@ function showToast(message, kind = "success") {
   }, 5_000);
 }
 
-function scheduleAuto(delay = AUTO_REFRESH_MS) {
+function refreshIntervalFor(query = state.lastQuery) {
+  return query?.days === 1 ? LIVE_REFRESH_MS : AUTO_REFRESH_MS;
+}
+
+function scheduleAuto(delay = refreshIntervalFor()) {
   window.clearTimeout(state.autoTimer);
   state.autoTimer = null;
 
@@ -878,7 +909,13 @@ function scheduleAuto(delay = AUTO_REFRESH_MS) {
 
   state.autoTimer = window.setTimeout(() => {
     if (document.visibilityState === "visible" && state.lastQuery) {
-      runSearch(state.lastQuery, { silent: true, trigger: "auto" });
+      // The 24h lane asks the server for a refresh on every poll so new
+      // same-day postings show up without waiting for the general 4-min cycle.
+      runSearch(state.lastQuery, {
+        silent: true,
+        trigger: "auto",
+        refresh: state.lastQuery.days === 1
+      });
     } else {
       scheduleAuto();
     }
@@ -893,7 +930,7 @@ function scheduleAfterResponse(data) {
   }
 
   state.refreshFollowUps = 0;
-  scheduleAuto(AUTO_REFRESH_MS);
+  scheduleAuto(refreshIntervalFor(state.lastQuery));
 }
 
 function renderResponse(data, context) {
@@ -1152,14 +1189,14 @@ async function runSearch(query, options = {}) {
       state.freshnessError = true;
       elements.freshness.textContent = "Provera uživo nije uspela — pokušavam ponovo";
       showToast("Provera uživo nije uspela. Pokušavam ponovo za minut.", "error");
-      scheduleAuto(AUTO_REFRESH_MS);
+      scheduleAuto();
     } else if (trigger === "update" && state.hasResults) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
       elements.freshness.textContent = "Osvežavanje nije uspelo — prikazujem prethodne rezultate";
       showToast("Nije moguće preuzeti nove rezultate. Prikazujem poslednje stanje.", "error");
       announce("Osvežavanje nije uspelo. Prikazujem prethodne rezultate.");
-      scheduleAuto(AUTO_REFRESH_MS);
+      scheduleAuto();
     } else {
       state.pendingUpdateToast = false;
       renderError(message);
@@ -1280,6 +1317,10 @@ elements.work.addEventListener("change", () => {
   rememberQuery(readQuery());
 });
 
+elements.sort.addEventListener("change", () => {
+  rememberQuery(readQuery());
+});
+
 elements.levelInputs.forEach((input) => {
   input.addEventListener("change", () => {
     if (!elements.levelInputs.some((item) => item.checked)) {
@@ -1294,6 +1335,13 @@ elements.levelInputs.forEach((input) => {
 
 elements.dayInputs.forEach((input) => {
   input.addEventListener("change", () => {
+    // 24h is the live view: default it to chronological order so a fresh
+    // remote post is not hidden under older local listings. The user can
+    // still switch back to "Lokalno prvo" afterwards.
+    if (input.checked && input.value === "1" && elements.sort.value === "local") {
+      elements.sort.value = "newest";
+    }
+
     rememberQuery(readQuery());
   });
 });
@@ -1312,8 +1360,12 @@ document.addEventListener("visibilitychange", () => {
     return;
   }
 
-  if (!state.controller && Date.now() - state.lastAttemptAt > AUTO_REFRESH_MS) {
-    runSearch(state.lastQuery, { silent: true, trigger: "auto" });
+  if (!state.controller && Date.now() - state.lastAttemptAt > refreshIntervalFor(state.lastQuery)) {
+    runSearch(state.lastQuery, {
+      silent: true,
+      trigger: "auto",
+      refresh: state.lastQuery.days === 1
+    });
   }
 });
 
