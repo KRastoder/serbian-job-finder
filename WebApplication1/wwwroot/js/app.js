@@ -1,6 +1,7 @@
 const AUTO_REFRESH_MS = 60_000;
 const REFRESH_FOLLOW_UP_MS = 2_000;
 const MAX_REFRESH_FOLLOW_UPS = 6;
+const REQUEST_TIMEOUT_MS = 25_000;
 const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
 const DAY_OPTIONS = [1, 7, 14, 30, 365];
 const LOCATION_IDS = ["sve", "beograd", "novi-sad", "nis", "kragujevac", "remote", "inostranstvo"];
@@ -1032,6 +1033,8 @@ function renderError(message) {
   announce("Pretraga nije uspela. Pokušaj ponovo.");
 }
 
+class UserFacingError extends Error {}
+
 async function runSearch(query, options = {}) {
   const {
     silent = false,
@@ -1088,10 +1091,16 @@ async function runSearch(query, options = {}) {
   syncBusyUi();
 
   try {
+    const timeoutSignal = typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      : null;
+    const signal = timeoutSignal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([controller.signal, timeoutSignal])
+      : controller.signal;
     const response = await fetch(
       `/api/jobs?${buildQueryString(query, refresh)}`,
       {
-        signal: controller.signal,
+        signal,
         cache: "no-store",
         headers: { Accept: "application/json" }
       }
@@ -1100,7 +1109,11 @@ async function runSearch(query, options = {}) {
     const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-      throw new Error(data?.error || `Pretraga je vratila grešku ${response.status}.`);
+      throw new UserFacingError(data?.error || `Pretraga je vratila grešku ${response.status}.`);
+    }
+
+    if (!data || !Array.isArray(data.jobs)) {
+      throw new UserFacingError("Server je vratio neočekivan odgovor. Pokušaj ponovo.");
     }
 
     if (requestId !== state.activeRequest) {
@@ -1126,6 +1139,14 @@ async function runSearch(query, options = {}) {
       return;
     }
 
+    // Never show raw browser messages (e.g. "Failed to fetch") in this
+    // Serbian-only UI; only errors we created carry user-facing text.
+    const message = error instanceof UserFacingError
+      ? error.message
+      : error?.name === "TimeoutError"
+        ? "Pretraga traje predugo. Proveri vezu i pokušaj ponovo."
+        : "Nema veze sa serverom. Proveri internet vezu i pokušaj ponovo.";
+
     if (silent && state.hasResults) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
@@ -1141,7 +1162,7 @@ async function runSearch(query, options = {}) {
       scheduleAuto(AUTO_REFRESH_MS);
     } else {
       state.pendingUpdateToast = false;
-      renderError(error.message);
+      renderError(message);
     }
   } finally {
     if (requestId === state.activeRequest) {

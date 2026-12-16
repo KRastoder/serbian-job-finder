@@ -44,22 +44,61 @@ builder.Services
         PooledConnectionLifetime = TimeSpan.FromMinutes(10)
     });
 
-builder.Services.AddSingleton<HelloWorldSource>();
-builder.Services.AddSingleton<InfostudSource>();
-builder.Services.AddSingleton<JobertySource>();
-builder.Services.AddSingleton<LinkedInSource>();
-builder.Services.AddSingleton<RemoteOkSource>();
-builder.Services.AddSingleton<WeWorkRemotelySource>();
-builder.Services.AddSingleton<JobicySource>();
-builder.Services.AddSingleton<JoobleSource>();
+// Registration order is the display order: health endpoint and source
+// metadata follow the order sources are added here.
+builder.Services.AddSingleton<IJobSource, HelloWorldSource>();
+builder.Services.AddSingleton<IJobSource, InfostudSource>();
+builder.Services.AddSingleton<IJobSource, JobertySource>();
+builder.Services.AddSingleton<IJobSource, LinkedInSource>();
+builder.Services.AddSingleton<IJobSource, JoobleSource>();
+builder.Services.AddSingleton<IJobSource, WeWorkRemotelySource>();
+builder.Services.AddSingleton<IJobSource, RemoteOkSource>();
+builder.Services.AddSingleton<IJobSource, JobicySource>();
+
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<JobSearchService>();
 builder.Services.AddHostedService<CacheWarmup>();
 
 var app = builder.Build();
 
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    headers["Content-Security-Policy"] =
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+        "connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+    // The shell (served at "/", "/index.html" and via the SPA fallback) must
+    // revalidate so a deploy is picked up immediately. Hashed asset names are
+    // not used, so CSS/JS keep only a short cache window.
+    context.Response.OnStarting(() =>
+    {
+        if (context.Response.ContentType?.StartsWith("text/html", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            context.Response.Headers.CacheControl = "no-cache";
+        }
+
+        return Task.CompletedTask;
+    });
+
+    await next();
+});
+
 app.UseResponseCompression();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        context.Context.Response.Headers.CacheControl =
+            context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
+                ? "no-cache"
+                : "public, max-age=300";
+    }
+});
 
 app.MapGet("/api/roles", () => RoleCatalog.Roles.Select(role => new
 {

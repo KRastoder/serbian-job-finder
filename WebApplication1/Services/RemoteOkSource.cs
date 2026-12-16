@@ -7,8 +7,12 @@ using SerbianJobFinder.Roles;
 
 namespace SerbianJobFinder.Services;
 
-public sealed class RemoteOkSource
+public sealed class RemoteOkSource : IJobSource
 {
+    public string Id => "remoteok";
+
+    public string Label => "Remote OK";
+
     private const string ApiUrl = "https://remoteok.com/api";
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(4);
 

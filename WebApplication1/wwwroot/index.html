@@ -8,20 +8,7 @@
   <meta name="description" content="Najbrži način da pronađeš IT posao u Srbiji. Pretražuje 8 sajtova (Infostud, HelloWorld, Joberty, LinkedIn + Jooble, We Work Remotely, Remote OK, Jobicy) na jednom mestu. Filtriraj po ulozi, lokaciji, načinu rada, nivou i svežini. Uvek direktan link na originalni oglas." />
   <meta name="theme-color" content="#ffffff" id="theme-color" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-  <script>
-    (function () {
-      var theme = "light";
-      try {
-        var stored = window.localStorage.getItem("sjf-theme");
-        theme = stored === "light" || stored === "dark"
-          ? stored
-          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-      } catch (error) {
-        theme = "light";
-      }
-      document.documentElement.dataset.theme = theme;
-    })();
-  </script>
+  <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/css/app.css" />
 </head>
 <body>

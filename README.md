@@ -66,7 +66,7 @@ A source that errors is skipped for 2 minutes (failure cooldown) instead of stal
    - Missing → parallel fetch all 8 sources → clean, filter, dedupe → cache → return
 3. **Client** polls every 60s (tab visible only); UI swaps only when the job set changes
 
-Each snapshot keeps up to 500 active jobs from the last 365 days; a response returns up to 120 jobs: local boards first (up to 85), remote roles fill the rest.
+Each snapshot keeps up to 500 active jobs from the last 365 days. `/api/jobs` returns every matching job in local-first order (local city jobs, then local listings abroad, then remote boards, newest first inside each group); the browser renders them in chunks of 60 instead of dropping the tail.
 
 ### Data Quality Rules
 - **Expiry:** jobs with `validThrough < now` are dropped when the snapshot is built and again when each response is composed.
@@ -97,6 +97,7 @@ WebApplication1/
 │   ├── JobSourceCatalog.cs       # Local source IDs
 │   └── SerbianText.cs            # Cyrillic→Latin fold, diacritic stripping, token-safe normalize
 ├── Services/
+│   ├── IJobSource.cs             # Source contract: Id, Label, FetchAsync (registration order = display order)
 │   ├── JobSearchService.cs       # Parallel fetch, snapshot rules, cache, SWR refresh, cooldown, health
 │   ├── JobDedupe.cs              # Cross-board dedupe key + legal-suffix stripping
 │   ├── JobRules.cs               # Pure active/expired and „Novo” rules
@@ -112,8 +113,10 @@ WebApplication1/
 └── wwwroot/
     ├── index.html                # Serbian shell, templates, semantic markup
     ├── css/app.css               # Light/dark, accessible contrast, responsive, 40–48px mobile targets
-    └── js/app.js                 # Search, filters, Serbian plurals/dates, theme, polling, update
-WebApplication1.Tests/            # xUnit tests for pure logic (238 tests)
+    └── js/
+        ├── theme.js              # Pre-paint theme bootstrap (external so CSP allows no inline scripts)
+        └── app.js                # Search, filters, Serbian plurals/dates, polling, update
+WebApplication1.Tests/            # xUnit tests for pure logic + JobSearchService (356 tests)
 serbian-job-finder.slnx           # Solution including app + tests
 ```
 
@@ -150,14 +153,13 @@ serbian-job-finder.slnx           # Solution including app + tests
 
 ## Adding a Source
 
-1. Create `NewSource.cs` implementing `FetchAsync(JobRole, CancellationToken) → Task<SourceFetchResult>` and cache its results in `IMemoryCache`. Return Serbian user-facing error messages (they are displayed directly in the UI) and use `JobDedupe.UnlistedCompany` for missing companies.
-2. Register in `Program.cs`: `builder.Services.AddSingleton<NewSource>()`
-3. Inject it into `JobSearchService`, add a `SafeFetchAsync(...)` call in `BuildSnapshotAsync`, and add it to the `results` array, `sourceResults` map, and `SourceDefinitions` (for `/api/health`).
-4. If it is a Serbian board, add its source ID to `JobSourceCatalog.LocalSourceIds` (`Roles/JobSourceCatalog.cs`) and to `SourcePriority`.
-5. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules.
-6. Add the source to the `SOURCES` array in `js/app.js` (used for loading chips; results render all sources returned by the API).
-7. Optionally add a link in the footer in `index.html`.
-8. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
+1. Create `NewSource.cs` implementing `IJobSource`: `Id`, `Label`, and `FetchAsync(JobRole, CancellationToken) → Task<SourceFetchResult>`, and cache its results in `IMemoryCache`. Return Serbian user-facing error messages (they are displayed directly in the UI) and use `JobDedupe.UnlistedCompany` for missing companies.
+2. Register it in `Program.cs` in the position it should occupy in `/api/health` and the source chips: `builder.Services.AddSingleton<IJobSource, NewSource>()`. `JobSearchService` fans out every registered `IJobSource` in parallel; no other backend registration is needed.
+3. If it is a Serbian board, add its source ID to `JobSourceCatalog.LocalSourceIds` (`Roles/JobSourceCatalog.cs`) and to `SourcePriority` in `JobSearchService.cs`.
+4. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules.
+5. Add the source to the `SOURCES` array in `js/app.js` (used for loading chips; results render all sources returned by the API).
+6. Optionally add a link in the footer in `index.html`.
+7. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
 
 ---
 
@@ -175,7 +177,7 @@ Without a key, Jooble shows as `isklj.` in the UI, `enabled: false` in `/api/hea
 
 ## Tests
 
-`WebApplication1.Tests` is an xUnit project (`net10.0`) covering the pure logic: `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `SeniorityClassifier`, `SalaryFormatter`, and `JobRules` (expiry and „Novo” rules).
+`WebApplication1.Tests` is an xUnit project (`net10.0`, 356 tests) covering the pure logic — `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `SeniorityClassifier`, `SalaryFormatter`, `JobRules` (expiry and „Novo” rules) — plus `JobicySource` parsing and `JobSearchService` behavior with fake `IJobSource`s and a manual `TimeProvider`: snapshot quality rules, dedupe priority, local-first ordering, server-side filters and source counts, fresh-cache hits, stale-while-revalidate single-flight refresh, failure cooldown, health states (starting/ok/degraded/disabled), and `RefreshNowAsync`.
 
 ```bash
 dotnet test serbian-job-finder.slnx

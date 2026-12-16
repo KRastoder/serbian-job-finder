@@ -9,8 +9,12 @@ using SerbianJobFinder.Roles;
 
 namespace SerbianJobFinder.Services;
 
-public sealed class HelloWorldSource
+public sealed class HelloWorldSource : IJobSource
 {
+    public string Id => "helloworld";
+
+    public string Label => "HelloWorld";
+
     private const string BaseUrl = "https://www.helloworld.rs";
     private const int DetailLimit = 24;
     private static readonly TimeSpan ListingTtl = TimeSpan.FromMinutes(4);

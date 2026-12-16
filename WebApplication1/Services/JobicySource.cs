@@ -13,8 +13,12 @@ namespace SerbianJobFinder.Services;
 /// so two geo-targeted queries (Europe and Anywhere) are merged instead. The
 /// API's own level field is used as a hint when a title lacks seniority.
 /// </summary>
-public sealed class JobicySource
+public sealed class JobicySource : IJobSource
 {
+    public string Id => "jobicy";
+
+    public string Label => "Jobicy";
+
     private const string ApiUrl = "https://jobicy.com/api/v2/remote-jobs";
     private static readonly string[] Geos = ["europe", "anywhere"];
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);

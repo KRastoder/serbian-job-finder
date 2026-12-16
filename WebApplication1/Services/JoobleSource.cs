@@ -7,8 +7,12 @@ using SerbianJobFinder.Roles;
 
 namespace SerbianJobFinder.Services;
 
-public sealed class JoobleSource
+public sealed class JoobleSource : IJobSource
 {
+    public string Id => "jooble";
+
+    public string Label => "Jooble";
+
     private const string ErrorMessage =
         "Dodaj besplatan Jooble API ključ da uključiš Jooble rezultate. Vidi README.md.";
 

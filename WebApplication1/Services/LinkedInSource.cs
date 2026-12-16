@@ -16,8 +16,12 @@ namespace SerbianJobFinder.Services;
 /// date, without requiring an account. Requests are sequential and cached so a
 /// personal, low-volume search does not look like a crawler.
 /// </summary>
-public sealed class LinkedInSource
+public sealed class LinkedInSource : IJobSource
 {
+    public string Id => "linkedin";
+
+    public string Label => "LinkedIn";
+
     private const string SearchUrl =
         "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search";
 

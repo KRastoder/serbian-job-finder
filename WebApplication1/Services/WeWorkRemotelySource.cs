@@ -12,8 +12,12 @@ namespace SerbianJobFinder.Services;
 /// Reads the public We Work Remotely RSS feeds. Each feed is a curated tech
 /// category, so titles and regions are enough to build a listing.
 /// </summary>
-public sealed class WeWorkRemotelySource
+public sealed class WeWorkRemotelySource : IJobSource
 {
+    public string Id => "wwr";
+
+    public string Label => "We Work Remotely";
+
     private static readonly string[] Feeds =
     [
         "remote-programming-jobs",

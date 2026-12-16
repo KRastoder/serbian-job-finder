@@ -13,8 +13,12 @@ namespace SerbianJobFinder.Services;
 /// contains the posted date, salary, tags and work mode, so no detail requests
 /// are needed.
 /// </summary>
-public sealed partial class InfostudSource
+public sealed partial class InfostudSource : IJobSource
 {
+    public string Id => "infostud";
+
+    public string Label => "Infostud";
+
     private const string BaseUrl = "https://poslovi.infostud.com";
     private const string SearchUrl =
         BaseUrl + "/oglasi-za-posao?categories=5&vreme_postavljanja=365&sort=online_view_date&page=";

@@ -11,18 +11,6 @@ public sealed class JobSearchService
     private const int MaxAgeDays = 365;
     private const int MaxSnapshotJobs = 500;
 
-    private static readonly (string Id, string Label)[] SourceDefinitions =
-    [
-        ("helloworld", "HelloWorld"),
-        ("infostud", "Infostud"),
-        ("joberty", "Joberty"),
-        ("linkedin", "LinkedIn"),
-        ("jooble", "Jooble"),
-        ("wwr", "We Work Remotely"),
-        ("remoteok", "Remote OK"),
-        ("jobicy", "Jobicy")
-    ];
-
     // A snapshot is "fresh" for two minutes. After that it is still served
     // instantly while a background refresh checks the boards again. The client
     // polls every minute, so users see fresh data without waiting on it.
@@ -32,41 +20,26 @@ public sealed class JobSearchService
     // endpoint cannot stall every role rebuild against the same timeout.
     private static readonly TimeSpan SourceFailureCooldown = TimeSpan.FromMinutes(2);
 
-    private readonly HelloWorldSource _helloWorld;
-    private readonly InfostudSource _infostud;
-    private readonly JobertySource _joberty;
-    private readonly LinkedInSource _linkedIn;
-    private readonly JoobleSource _jooble;
-    private readonly WeWorkRemotelySource _weWorkRemotely;
-    private readonly RemoteOkSource _remoteOk;
-    private readonly JobicySource _jobicy;
+    private readonly IReadOnlyList<IJobSource> _sources;
     private readonly IMemoryCache _cache;
     private readonly ILogger<JobSearchService> _logger;
+    private readonly TimeProvider _time;
+    private readonly CancellationToken _stopping;
     private readonly ConcurrentDictionary<string, Lazy<Task<SearchSnapshot>>> _refreshes = new();
     private readonly ConcurrentDictionary<string, SourceHealthState> _health = new(StringComparer.Ordinal);
 
     public JobSearchService(
-        HelloWorldSource helloWorld,
-        InfostudSource infostud,
-        JobertySource joberty,
-        LinkedInSource linkedIn,
-        JoobleSource jooble,
-        WeWorkRemotelySource weWorkRemotely,
-        RemoteOkSource remoteOk,
-        JobicySource jobicy,
+        IEnumerable<IJobSource> sources,
         IMemoryCache cache,
-        ILogger<JobSearchService> logger)
+        ILogger<JobSearchService> logger,
+        TimeProvider timeProvider,
+        IHostApplicationLifetime? lifetime = null)
     {
-        _helloWorld = helloWorld;
-        _infostud = infostud;
-        _joberty = joberty;
-        _linkedIn = linkedIn;
-        _jooble = jooble;
-        _weWorkRemotely = weWorkRemotely;
-        _remoteOk = remoteOk;
-        _jobicy = jobicy;
+        _sources = sources.ToList();
         _cache = cache;
         _logger = logger;
+        _time = timeProvider;
+        _stopping = lifetime?.ApplicationStopping ?? CancellationToken.None;
     }
 
     public async Task<JobSearchResponse> SearchAsync(
@@ -86,7 +59,7 @@ public sealed class JobSearchService
         if (_cache.TryGetValue(cacheKey, out SearchSnapshot? cached)
             && cached is not null)
         {
-            if (!forceRefresh && DateTimeOffset.UtcNow - cached.FetchedAt < FreshFor)
+            if (!forceRefresh && _time.GetUtcNow() - cached.FetchedAt < FreshFor)
             {
                 if (IsRefreshing(role.Id))
                 {
@@ -171,15 +144,15 @@ public sealed class JobSearchService
     /// </summary>
     public HealthResponse GetHealth()
     {
-        var now = DateTimeOffset.UtcNow;
-        var sources = SourceDefinitions
-            .Select(definition =>
+        var now = _time.GetUtcNow();
+        var sources = _sources
+            .Select(source =>
             {
-                if (_health.TryGetValue(definition.Id, out var state))
+                if (_health.TryGetValue(source.Id, out var state))
                 {
                     return new SourceHealth(
-                        definition.Id,
-                        definition.Label,
+                        source.Id,
+                        source.Label,
                         state.Ok,
                         state.Enabled,
                         state.Count,
@@ -193,8 +166,8 @@ public sealed class JobSearchService
                 // Not checked yet; the overall status is "starting" until the
                 // first snapshot finishes.
                 return new SourceHealth(
-                    definition.Id,
-                    definition.Label,
+                    source.Id,
+                    source.Label,
                     Ok: true,
                     Enabled: true,
                     Count: 0,
@@ -233,7 +206,7 @@ public sealed class JobSearchService
     {
         try
         {
-            var snapshot = await BuildSnapshotAsync(role, CancellationToken.None);
+            var snapshot = await BuildSnapshotAsync(role, _stopping);
             _cache.Set(cacheKey, snapshot, KeepFor);
             return snapshot;
         }
@@ -249,77 +222,22 @@ public sealed class JobSearchService
     {
         var started = Stopwatch.GetTimestamp();
 
-        var helloWorldTask = SafeFetchAsync(
-            "helloworld",
-            "HelloWorld",
-            () => _helloWorld.FetchAsync(role, cancellationToken),
-            cancellationToken);
+        // Registration order is the display order, so health output and source
+        // chips stay stable without a second hard-coded source list.
+        var fetches = _sources
+            .Select(source => SafeFetchAsync(
+                source.Id,
+                source.Label,
+                () => source.FetchAsync(role, cancellationToken),
+                cancellationToken))
+            .ToArray();
 
-        var infostudTask = SafeFetchAsync(
-            "infostud",
-            "Infostud",
-            () => _infostud.FetchAsync(role, cancellationToken),
-            cancellationToken);
+        var results = await Task.WhenAll(fetches);
+        var sourceResults = _sources
+            .Select((source, index) => (source.Id, source.Label, Result: results[index]))
+            .ToList();
 
-        var jobertyTask = SafeFetchAsync(
-            "joberty",
-            "Joberty",
-            () => _joberty.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var linkedInTask = SafeFetchAsync(
-            "linkedin",
-            "LinkedIn",
-            () => _linkedIn.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var joobleTask = SafeFetchAsync(
-            "jooble",
-            "Jooble",
-            () => _jooble.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var weWorkRemotelyTask = SafeFetchAsync(
-            "wwr",
-            "We Work Remotely",
-            () => _weWorkRemotely.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var remoteOkTask = SafeFetchAsync(
-            "remoteok",
-            "Remote OK",
-            () => _remoteOk.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var jobicyTask = SafeFetchAsync(
-            "jobicy",
-            "Jobicy",
-            () => _jobicy.FetchAsync(role, cancellationToken),
-            cancellationToken);
-
-        var results = await Task.WhenAll(
-            helloWorldTask,
-            infostudTask,
-            jobertyTask,
-            linkedInTask,
-            joobleTask,
-            weWorkRemotelyTask,
-            remoteOkTask,
-            jobicyTask);
-
-        var sourceResults = new (string Id, string Label, SourceFetchResult Result)[]
-        {
-            ("helloworld", "HelloWorld", results[0]),
-            ("infostud", "Infostud", results[1]),
-            ("joberty", "Joberty", results[2]),
-            ("linkedin", "LinkedIn", results[3]),
-            ("jooble", "Jooble", results[4]),
-            ("wwr", "We Work Remotely", results[5]),
-            ("remoteok", "Remote OK", results[6]),
-            ("jobicy", "Jobicy", results[7])
-        };
-
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         var cutoff = now.AddDays(-MaxAgeDays);
 
         var jobs = sourceResults
@@ -357,23 +275,17 @@ public sealed class JobSearchService
         var snapshot = new SearchSnapshot(jobs, sources, now);
 
         _logger.LogInformation(
-            "Search {Role}: {Count} jobs cached in {Elapsed} ms (HelloWorld {HelloWorld}, Infostud {Infostud}, Joberty {Joberty}, LinkedIn {LinkedIn}, Jooble {Jooble}, WWR {Wwr}, RemoteOK {RemoteOk}, Jobicy {Jobicy})",
+            "Search {Role}: {Count} jobs cached in {Elapsed} ms ({Sources})",
             role.Id,
             jobs.Count,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
-            results[0].Jobs.Count,
-            results[1].Jobs.Count,
-            results[2].Jobs.Count,
-            results[3].Jobs.Count,
-            results[4].Jobs.Count,
-            results[5].Jobs.Count,
-            results[6].Jobs.Count,
-            results[7].Jobs.Count);
+            string.Join(", ", sourceResults.Select(source =>
+                $"{source.Label} {source.Result.Jobs.Count}")));
 
         return snapshot;
     }
 
-    private static JobSearchResponse Compose(
+    private JobSearchResponse Compose(
         SearchSnapshot snapshot,
         JobRole role,
         IReadOnlySet<string>? levels,
@@ -383,7 +295,7 @@ public sealed class JobSearchService
         bool cached,
         bool refreshing)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         var cutoff = now.AddDays(-days);
 
         // Return the whole filtered snapshot, in the same local-first order
@@ -497,7 +409,7 @@ public sealed class JobSearchService
 
     private void RecordSourceResult(string sourceId, SourceFetchResult result)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _time.GetUtcNow();
         var success = result.Enabled && result.Error is null;
         var failure = result.Enabled && result.Error is not null;
 

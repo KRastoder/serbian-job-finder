@@ -28,8 +28,7 @@ public sealed class CacheWarmup : BackgroundService
             // Let the server finish binding and the static files settle first.
             await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
 
-            await WarmAsync(stoppingToken);
-            _logger.LogInformation("Warmup: every role is ready");
+            await SafeWarmAsync("initial warmup", stoppingToken);
 
             using var timer = new PeriodicTimer(RefreshInterval);
 
@@ -37,18 +36,31 @@ public sealed class CacheWarmup : BackgroundService
             // cached snapshot while these refreshes rebuild it in the background.
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                await WarmAsync(stoppingToken);
-                _logger.LogInformation("Warmup: refreshed every role");
+                await SafeWarmAsync("periodic warmup", stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
             // Normal shutdown.
         }
+    }
+
+    private async Task SafeWarmAsync(string pass, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await WarmAsync(stoppingToken);
+            _logger.LogInformation("Warmup: {Pass} finished for every role", pass);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (Exception exception)
         {
-            // A failed warmup must never stop the app; the API will retry on demand.
-            _logger.LogWarning(exception, "Cache warmup failed");
+            // One failed pass must never stop the background service; the next
+            // timer tick retries and on-demand requests still build snapshots.
+            _logger.LogWarning(exception, "Warmup pass failed: {Pass}", pass);
         }
     }
 

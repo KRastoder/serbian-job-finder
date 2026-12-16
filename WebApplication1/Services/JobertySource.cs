@@ -14,8 +14,12 @@ namespace SerbianJobFinder.Services;
 /// a posted date; Joberty runs 30-day listings, so the deadline is used to
 /// estimate when the role went live.
 /// </summary>
-public sealed class JobertySource
+public sealed class JobertySource : IJobSource
 {
+    public string Id => "joberty";
+
+    public string Label => "Joberty";
+
     private const string ApiUrl =
         "https://backend.joberty.com/api/v1/jobs?page=0&pageSize=100&sort=created";
     private const int ListingDays = 30;
