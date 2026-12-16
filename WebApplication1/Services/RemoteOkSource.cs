@@ -14,7 +14,7 @@ public sealed class RemoteOkSource : IJobSource
     public string Label => "Remote OK";
 
     private const string ApiUrl = "https://remoteok.com/api";
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;

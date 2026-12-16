@@ -15,10 +15,11 @@ public sealed class JobSearchService
     // instantly while a background refresh checks the boards again. The client
     // polls every minute, so users see fresh data without waiting on it.
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(2);
-    // The 24h lane is designed to feel live: snapshots are rebuilt much more
-    // often, while targeted source caches keep the actual board traffic light.
-    private static readonly TimeSpan FreshLaneFor = TimeSpan.FromSeconds(45);
+    // The 24h / "Danas" lane is designed to feel live: snapshots are rebuilt
+    // every 20 seconds while targeted source caches keep board traffic light.
+    private static readonly TimeSpan FreshLaneFor = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan KeepFor = TimeSpan.FromMinutes(20);
+    private static readonly TimeZoneInfo SerbiaTimeZone = ResolveSerbiaTimeZone();
     // A board that just failed is retried after this cooldown, so one dead
     // endpoint cannot stall every role rebuild against the same timeout.
     private static readonly TimeSpan SourceFailureCooldown = TimeSpan.FromMinutes(2);
@@ -55,7 +56,7 @@ public sealed class JobSearchService
         bool newestFirst,
         CancellationToken cancellationToken)
     {
-        days = Math.Clamp(days, 1, MaxAgeDays);
+        days = Math.Clamp(days, 0, MaxAgeDays);
         var locationId = JobLocationCatalog.NormalizeId(location);
         var workId = WorkModeCatalog.NormalizeId(work);
         var fresh = days <= 1;
@@ -312,18 +313,21 @@ public sealed class JobSearchService
         bool refreshing)
     {
         var now = _time.GetUtcNow();
-        var cutoff = now.AddDays(-days);
+        var cutoff = CutoffFor(now, days);
 
-        // Return the whole filtered snapshot. The default is local-first:
-        // Serbian city jobs lead, then local listings abroad, then remote
-        // boards, newest first inside each group. "newestFirst" is the live
-        // mode used for 24h searches so a fresh remote post is not buried
-        // under older local posts; estimated dates never outrank real ones.
+        // Return the whole filtered snapshot. "newestFirst" is the default:
+        // real posted dates lead across every source and estimated dates sort
+        // last. "local" keeps the Serbia-first grouping (local city jobs, then
+        // local listings abroad, then remote boards, newest first inside each
+        // group) for users who explicitly choose it.
         var filtered = snapshot.Jobs
             .Where(job => JobRules.IsActive(job, now, cutoff))
             .Where(job => levels is null || levels.Contains(job.Seniority))
             .Where(job => JobLocationCatalog.Matches(job, locationId))
-            .Where(job => WorkModeCatalog.Matches(job, workId));
+            .Where(job => WorkModeCatalog.Matches(job, workId))
+            // Recompute the rolling 24h "Novo" flag at response time so a
+            // cached snapshot never keeps the badge on an older listing.
+            .Select(job => job with { IsNew = JobRules.IsNew(job, now) });
 
         var jobs = (newestFirst
                 ? filtered
@@ -467,6 +471,38 @@ public sealed class JobSearchService
     {
         var ok = result.Enabled ? result.Error is null : true;
         return new JobSourceStatus(id, label, ok, result.Enabled, 0, result.Error);
+    }
+
+    private static DateTimeOffset CutoffFor(DateTimeOffset now, int days)
+    {
+        if (days > 0)
+        {
+            return now.AddDays(-days);
+        }
+
+        // days == 0 means "Danas": calendar today in Serbia, not a rolling
+        // 24-hour window, so a job posted last night is not counted as today.
+        var localNow = TimeZoneInfo.ConvertTime(now, SerbiaTimeZone);
+        var localMidnight = DateTime.SpecifyKind(localNow.Date, DateTimeKind.Unspecified);
+        var offset = SerbiaTimeZone.GetUtcOffset(localMidnight);
+        return new DateTimeOffset(localMidnight, offset).ToUniversalTime();
+    }
+
+    private static TimeZoneInfo ResolveSerbiaTimeZone()
+    {
+        try
+        {
+            return TimeZoneInfo.FindSystemTimeZoneById("Europe/Belgrade");
+        }
+        catch (Exception exception) when (
+            exception is TimeZoneNotFoundException or InvalidTimeZoneException)
+        {
+            return TimeZoneInfo.CreateCustomTimeZone(
+                "Europe/Belgrade",
+                TimeSpan.FromHours(1),
+                "Serbia",
+                "Serbia Standard Time");
+        }
     }
 
     private static int LocalRelevance(JobPosting job)

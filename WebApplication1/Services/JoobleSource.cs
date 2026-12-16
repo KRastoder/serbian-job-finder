@@ -16,7 +16,7 @@ public sealed class JoobleSource : IJobSource
 
     private const string ErrorMessage =
         "Dodaj besplatan Jooble API ključ da uključiš Jooble rezultate. Vidi README.md.";
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(90);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;

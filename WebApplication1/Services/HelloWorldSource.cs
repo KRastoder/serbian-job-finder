@@ -19,7 +19,7 @@ public sealed class HelloWorldSource : IJobSource, IFreshJobSource
     private const int DetailLimit = 24;
     private const int FreshDetailLimit = 12;
     private static readonly TimeSpan ListingTtl = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan FreshListingTtl = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan FreshListingTtl = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DetailTtl = TimeSpan.FromHours(12);
     private static readonly SemaphoreSlim ListingGate = new(4);
     private static readonly SemaphoreSlim DetailGate = new(10);

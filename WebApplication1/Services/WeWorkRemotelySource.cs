@@ -12,24 +12,31 @@ namespace SerbianJobFinder.Services;
 /// Reads the public We Work Remotely RSS feeds. Each feed is a curated tech
 /// category, so titles and regions are enough to build a listing.
 /// </summary>
-public sealed class WeWorkRemotelySource : IJobSource
+public sealed class WeWorkRemotelySource : IJobSource, IFreshJobSource
 {
     public string Id => "wwr";
 
     public string Label => "We Work Remotely";
 
-    private static readonly string[] Feeds =
+    // The category feeds are good for depth, but several of them update
+    // slowly. The main feed carries the newest listings across every category,
+    // so the live lane reads only that one and keeps it very short-lived.
+    private const string MainFeedUrl = "https://weworkremotely.com/remote-jobs.rss";
+
+    private static readonly string[] FeedUrls =
     [
-        "remote-programming-jobs",
-        "remote-full-stack-programming-jobs",
-        "remote-front-end-programming-jobs",
-        "remote-back-end-programming-jobs",
-        "remote-devops-sysadmin-jobs",
-        "remote-design-jobs",
-        "remote-product-jobs"
+        "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+        "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
+        "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
+        "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
+        "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
+        "https://weworkremotely.com/categories/remote-design-jobs.rss",
+        "https://weworkremotely.com/categories/remote-product-jobs.rss",
+        MainFeedUrl
     ];
 
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(4);
+    private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan FreshCacheTtl = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan MaxAge = TimeSpan.FromDays(365);
 
     private readonly IHttpClientFactory _httpClientFactory;
@@ -46,13 +53,23 @@ public sealed class WeWorkRemotelySource : IJobSource
         _logger = logger;
     }
 
-    public async Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken)
+    public Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken) =>
+        FetchCoreAsync(role, fresh: false, cancellationToken);
+
+    public Task<SourceFetchResult> FetchFreshAsync(JobRole role, CancellationToken cancellationToken) =>
+        FetchCoreAsync(role, fresh: true, cancellationToken);
+
+    private async Task<SourceFetchResult> FetchCoreAsync(
+        JobRole role,
+        bool fresh,
+        CancellationToken cancellationToken)
     {
         try
         {
-            var allJobs = await GetAllJobsAsync(cancellationToken);
+            var allJobs = await GetAllJobsAsync(fresh, cancellationToken);
 
             var jobs = allJobs
+                .Where(job => TechRelevance.IsTech(job.Title))
                 .Where(job => role.Matches(job.Title))
                 .OrderByDescending(job => job.PostedAt)
                 .Take(60)
@@ -72,17 +89,20 @@ public sealed class WeWorkRemotelySource : IJobSource
         }
     }
 
-    private async Task<List<RemoteJob>> GetAllJobsAsync(CancellationToken cancellationToken)
+    private async Task<List<RemoteJob>> GetAllJobsAsync(
+        bool fresh,
+        CancellationToken cancellationToken)
     {
-        const string cacheKey = "wwr:jobs:v1";
+        var cacheKey = fresh ? "wwr:fresh:jobs:v1" : "wwr:jobs:v2";
 
         if (_cache.TryGetValue(cacheKey, out List<RemoteJob>? cached) && cached is not null)
         {
             return cached;
         }
 
+        string[] feedUrls = fresh ? [MainFeedUrl] : FeedUrls;
         var feeds = await Task.WhenAll(
-            Feeds.Select(feed => LoadFeedAsync(feed, cancellationToken)));
+            feedUrls.Select(url => LoadFeedAsync(url, cancellationToken)));
 
         if (feeds.All(feed => !feed.Loaded))
         {
@@ -99,11 +119,11 @@ public sealed class WeWorkRemotelySource : IJobSource
             .OrderByDescending(job => job.PostedAt)
             .ToList();
 
-        _cache.Set(cacheKey, jobs, CacheTtl);
+        _cache.Set(cacheKey, jobs, fresh ? FreshCacheTtl : CacheTtl);
         return jobs;
     }
 
-    private async Task<FeedResult> LoadFeedAsync(string feed, CancellationToken cancellationToken)
+    private async Task<FeedResult> LoadFeedAsync(string feedUrl, CancellationToken cancellationToken)
     {
         try
         {
@@ -112,7 +132,7 @@ public sealed class WeWorkRemotelySource : IJobSource
 
             var client = _httpClientFactory.CreateClient("jobs");
             using var response = await client.GetAsync(
-                $"https://weworkremotely.com/categories/{feed}.rss",
+                feedUrl,
                 HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token);
 
@@ -190,7 +210,7 @@ public sealed class WeWorkRemotelySource : IJobSource
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "We Work Remotely feed {Feed} failed", feed);
+            _logger.LogWarning(exception, "We Work Remotely feed {Feed} failed", feedUrl);
             return new FeedResult([], false);
         }
     }

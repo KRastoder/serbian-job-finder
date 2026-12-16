@@ -445,6 +445,54 @@ public sealed class JobSearchServiceTests
             localFirst.Jobs.Select(job => job.Id));
     }
 
+    [Fact]
+    public async Task SearchAsync_DanasView_UsesLiveLaneAndSerbianCalendarDayCutoff()
+    {
+        var time = new ManualTimeProvider(Now);
+        var today = Job("infostud:today", "Backend Engineer", "Acme", "infostud",
+            postedAt: Now.AddHours(-12));
+        var yesterday = Job("infostud:yesterday", "Backend Engineer", "Beta", "infostud",
+            postedAt: Now.AddHours(-14));
+
+        var source = new FakeJobSource(
+            "infostud",
+            "Infostud",
+            (_, _) => Task.FromResult(new SourceFetchResult([today, yesterday])),
+            (_, _) => Task.FromResult(new SourceFetchResult([today, yesterday])));
+        var service = CreateService(time, new MemoryCache(new MemoryCacheOptions()), source);
+
+        var result = await service.SearchAsync(
+            AllRole, null, null, null, 0, forceRefresh: false, newestFirst: true, CancellationToken.None);
+
+        Assert.Equal(["infostud:today"], result.Jobs.Select(job => job.Id));
+        Assert.Equal(0, source.Calls);
+        Assert.Equal(1, source.FreshCalls);
+    }
+
+    [Fact]
+    public async Task SearchAsync_RecomputesIsNewFlagAtResponseTime()
+    {
+        var time = new ManualTimeProvider(Now);
+        var job = Job("infostud:1", "Backend Engineer", "Acme", "infostud",
+            postedAt: Now.AddHours(-1));
+        var service = CreateService(
+            time,
+            new MemoryCache(new MemoryCacheOptions()),
+            Source("infostud", "Infostud", job));
+
+        var first = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
+
+        Assert.True(Assert.Single(first.Jobs).IsNew);
+
+        time.Advance(TimeSpan.FromHours(24));
+
+        var later = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: false, CancellationToken.None);
+
+        Assert.False(Assert.Single(later.Jobs).IsNew);
+    }
+
     private static JobSearchService CreateService(
         ManualTimeProvider time,
         IMemoryCache cache,

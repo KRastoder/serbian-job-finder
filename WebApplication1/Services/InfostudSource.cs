@@ -27,7 +27,7 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
     private const int PageSize = 30;
     private const int MaxPages = 5;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan FreshCacheTtl = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan FreshCacheTtl = TimeSpan.FromSeconds(60);
     private static readonly SemaphoreSlim Gate = new(3);
     private static readonly HashSet<string> RemoteOnlyLocations = new(StringComparer.Ordinal)
     {

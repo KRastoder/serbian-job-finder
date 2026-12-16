@@ -1,13 +1,16 @@
 const AUTO_REFRESH_MS = 60_000;
-const LIVE_REFRESH_MS = 30_000;
+const LIVE_REFRESH_MS = 15_000;
 const REFRESH_FOLLOW_UP_MS = 2_000;
 const MAX_REFRESH_FOLLOW_UPS = 15;
 const REQUEST_TIMEOUT_MS = 25_000;
 const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
-const DAY_OPTIONS = [1, 7, 14, 30, 365];
+const DAY_OPTIONS = [0, 1, 7, 14, 30, 365];
+const DEFAULT_DAYS = 7;
+const DEFAULT_SORT = "newest";
+const PREFS_VERSION = "2";
 const LOCATION_IDS = ["sve", "beograd", "novi-sad", "nis", "kragujevac", "remote", "inostranstvo"];
 const WORK_IDS = ["sve", "remote", "hybrid", "onsite"];
-const SORT_IDS = ["local", "newest"];
+const SORT_IDS = ["newest", "local"];
 const RENDER_CHUNK = 60;
 
 const LEVEL_LABELS = {
@@ -46,6 +49,7 @@ const WORK_MODE_LABELS = {
 };
 
 const DAY_PHRASES = {
+  0: "danas",
   1: "u poslednja 24 sata",
   7: "u poslednjih 7 dana",
   14: "u poslednje 2 nedelje",
@@ -174,13 +178,20 @@ function normalizeChoice(value, allowed) {
 
 function storedPreferences() {
   try {
+    // Version 1 stored the old "Mesec" + "Lokalno prvo" defaults for every
+    // visitor. Ignore those two values once so the newer, fresher defaults
+    // apply, while keeping role, location, work and level preferences.
+    const current = window.localStorage.getItem("sjf-prefs-version") === PREFS_VERSION;
+    const rawDays = current ? window.localStorage.getItem("sjf-days") : null;
+    const parsedDays = rawDays === null || rawDays === "" ? NaN : Number(rawDays);
+
     return {
       role: window.localStorage.getItem("sjf-role"),
       location: window.localStorage.getItem("sjf-location"),
       work: window.localStorage.getItem("sjf-work"),
-      sort: window.localStorage.getItem("sjf-sort"),
+      sort: current ? window.localStorage.getItem("sjf-sort") : null,
       levels: window.localStorage.getItem("sjf-levels"),
-      days: Number(window.localStorage.getItem("sjf-days"))
+      days: parsedDays
     };
   } catch {
     return {};
@@ -190,13 +201,17 @@ function storedPreferences() {
 function initialPreferences() {
   const params = new URLSearchParams(window.location.search);
   const stored = storedPreferences();
-  const dayValue = Number(params.get("days") || stored.days);
+  const rawDays = params.has("days") ? params.get("days") : stored.days;
+  const parsedDays = rawDays === null || rawDays === undefined || rawDays === ""
+    ? NaN
+    : Number(rawDays);
+  const dayValue = DAY_OPTIONS.includes(parsedDays) ? parsedDays : DEFAULT_DAYS;
   const levelValue = params.has("levels") ? params.get("levels") : stored.levels;
   const locationValue = params.has("location") ? params.get("location") : stored.location;
   const workValue = params.has("work") ? params.get("work") : stored.work;
   const sortValue = params.has("sort")
     ? params.get("sort")
-    : stored.sort || (dayValue === 1 ? "newest" : "local");
+    : stored.sort || (dayValue <= 1 ? "newest" : DEFAULT_SORT);
 
   return {
     role: params.get("role") || stored.role || "all",
@@ -204,7 +219,7 @@ function initialPreferences() {
     work: normalizeChoice(workValue, WORK_IDS),
     sort: normalizeChoice(sortValue, SORT_IDS),
     levels: normalizeLevels(levelValue),
-    days: DAY_OPTIONS.includes(dayValue) ? dayValue : 30
+    days: dayValue
   };
 }
 
@@ -222,7 +237,7 @@ function applyPreferences(preferences) {
     input.checked = selectedLevels.size === 0 || selectedLevels.has(input.value);
   });
 
-  const days = DAY_OPTIONS.includes(preferences.days) ? preferences.days : 30;
+  const days = DAY_OPTIONS.includes(preferences.days) ? preferences.days : DEFAULT_DAYS;
   elements.dayInputs.forEach((input) => {
     input.checked = Number(input.value) === days;
   });
@@ -243,7 +258,7 @@ function readQuery() {
     work: normalizeChoice(elements.work.value, WORK_IDS),
     sort: normalizeChoice(elements.sort.value, SORT_IDS),
     levels,
-    days: checkedDays ? Number(checkedDays.value) : 30
+    days: checkedDays ? Number(checkedDays.value) : DEFAULT_DAYS
   };
 }
 
@@ -273,6 +288,7 @@ function buildQueryString(query, refresh) {
 
 function rememberQuery(query) {
   try {
+    window.localStorage.setItem("sjf-prefs-version", PREFS_VERSION);
     window.localStorage.setItem("sjf-role", query.role);
     window.localStorage.setItem("sjf-days", String(query.days));
     window.localStorage.setItem("sjf-location", query.location);
@@ -304,7 +320,7 @@ function rememberQuery(query) {
     url.searchParams.delete("work");
   }
 
-  if (query.sort !== "local") {
+  if (query.sort !== DEFAULT_SORT) {
     url.searchParams.set("sort", query.sort);
   } else {
     url.searchParams.delete("sort");
@@ -339,7 +355,7 @@ function describeQuery(query) {
       ? "Svi nivoi"
       : query.levels.map((level) => LEVEL_LABELS[level]).join(" · ")
   );
-  parts.push(`objavljeno ${DAY_PHRASES[query.days] || DAY_PHRASES[30]}`);
+  parts.push(`objavljeno ${DAY_PHRASES[query.days] || DAY_PHRASES[DEFAULT_DAYS]}`);
 
   if (query.sort === "newest") {
     parts.push(SORT_LABELS.newest);
@@ -678,9 +694,9 @@ function renderEmpty(data, query) {
 
   if (query.days < 30) {
     addAction(
-      query.days === 1 ? "Proširi na nedelju dana" : "Proširi na mesec dana",
+      query.days <= 1 ? "Proširi na nedelju dana" : "Proširi na mesec dana",
       (next) => {
-        next.days = query.days === 1 ? 7 : 30;
+        next.days = query.days <= 1 ? 7 : 30;
       }
     );
   } else if (query.days === 30) {
@@ -716,8 +732,12 @@ function renderEmpty(data, query) {
 
 function createJob(job, index, freshIds) {
   const card = elements.jobTemplate.content.firstElementChild.cloneNode(true);
-  // Estimated dates (Joberty) never count as fresh/new.
-  const fresh = freshIds.has(job.id) && !job.postedAtEstimated;
+  // Estimated dates (Joberty) never count as fresh/new. A job is fresh when
+  // it arrived since the previous poll or was really posted in the last 24h,
+  // so the first load already highlights today's openings.
+  const isNewArrival = freshIds.has(job.id) && !job.postedAtEstimated;
+  const isRecent = job.isNew === true && !job.postedAtEstimated;
+  const fresh = isNewArrival || isRecent;
   const level = ALL_LEVELS.includes(job.seniority) ? job.seniority : "medior";
 
   card.dataset.id = job.id;
@@ -769,7 +789,9 @@ function createJob(job, index, freshIds) {
   if (fresh) {
     const newBadge = card.querySelector(".new-badge");
     newBadge.classList.add("is-visible");
-    newBadge.title = "Dodato od tvoje poslednje provere";
+    newBadge.title = isNewArrival
+      ? "Dodato od tvoje poslednje provere"
+      : "Objavljeno u poslednja 24h";
   }
 
   const levelBadge = card.querySelector(".level-badge");
@@ -895,8 +917,12 @@ function showToast(message, kind = "success") {
   }, 5_000);
 }
 
+function isLiveQuery(query) {
+  return Boolean(query) && query.days <= 1;
+}
+
 function refreshIntervalFor(query = state.lastQuery) {
-  return query?.days === 1 ? LIVE_REFRESH_MS : AUTO_REFRESH_MS;
+  return isLiveQuery(query) ? LIVE_REFRESH_MS : AUTO_REFRESH_MS;
 }
 
 function scheduleAuto(delay = refreshIntervalFor()) {
@@ -909,12 +935,12 @@ function scheduleAuto(delay = refreshIntervalFor()) {
 
   state.autoTimer = window.setTimeout(() => {
     if (document.visibilityState === "visible" && state.lastQuery) {
-      // The 24h lane asks the server for a refresh on every poll so new
-      // same-day postings show up without waiting for the general 4-min cycle.
+      // The "Danas" / 24h lane asks the server for a refresh on every poll so
+      // new postings show up without waiting for the general 4-min cycle.
       runSearch(state.lastQuery, {
         silent: true,
         trigger: "auto",
-        refresh: state.lastQuery.days === 1
+        refresh: isLiveQuery(state.lastQuery)
       });
     } else {
       scheduleAuto();
@@ -1188,7 +1214,8 @@ async function runSearch(query, options = {}) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
       elements.freshness.textContent = "Provera uživo nije uspela — pokušavam ponovo";
-      showToast("Provera uživo nije uspela. Pokušavam ponovo za minut.", "error");
+      const retryLabel = isLiveQuery(state.lastQuery) ? "15 sekundi" : "minut";
+      showToast(`Provera uživo nije uspela. Pokušavam ponovo za ${retryLabel}.`, "error");
       scheduleAuto();
     } else if (trigger === "update" && state.hasResults) {
       state.pendingUpdateToast = false;
@@ -1335,10 +1362,10 @@ elements.levelInputs.forEach((input) => {
 
 elements.dayInputs.forEach((input) => {
   input.addEventListener("change", () => {
-    // 24h is the live view: default it to chronological order so a fresh
-    // remote post is not hidden under older local listings. The user can
-    // still switch back to "Lokalno prvo" afterwards.
-    if (input.checked && input.value === "1" && elements.sort.value === "local") {
+    // "Danas" and 24h are live views: default them to chronological order so
+    // a fresh remote post is not hidden under older local listings. The user
+    // can still switch back to "Lokalno prvo" afterwards.
+    if (input.checked && Number(input.value) <= 1 && elements.sort.value === "local") {
       elements.sort.value = "newest";
     }
 
@@ -1364,7 +1391,7 @@ document.addEventListener("visibilitychange", () => {
     runSearch(state.lastQuery, {
       silent: true,
       trigger: "auto",
-      refresh: state.lastQuery.days === 1
+      refresh: isLiveQuery(state.lastQuery)
     });
   }
 });

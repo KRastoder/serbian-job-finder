@@ -129,10 +129,11 @@
         <div class="field">
           <span class="field-label" id="days-label">Objavljeno</span>
           <div class="segmented" id="days-filters" role="radiogroup" aria-labelledby="days-label">
+            <label><input type="radio" name="days" value="0" /><span>Danas</span></label>
             <label><input type="radio" name="days" value="1" /><span>24h</span></label>
-            <label><input type="radio" name="days" value="7" /><span>Nedelja</span></label>
+            <label><input type="radio" name="days" value="7" checked /><span>Nedelja</span></label>
             <label><input type="radio" name="days" value="14" /><span>2 ned.</span></label>
-            <label><input type="radio" name="days" value="30" checked /><span>Mesec</span></label>
+            <label><input type="radio" name="days" value="30" /><span>Mesec</span></label>
             <label><input type="radio" name="days" value="365" /><span>Godina</span></label>
           </div>
         </div>
@@ -141,8 +142,8 @@
           <label for="sort" class="field-label">Sortiranje</label>
           <div class="select-wrap">
             <select id="sort" name="sort" autocomplete="off">
+              <option value="newest" selected>Najnovije prvo</option>
               <option value="local">Lokalno prvo</option>
-              <option value="newest">Najnovije prvo</option>
             </select>
             <span class="select-arrow" aria-hidden="true">
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none">

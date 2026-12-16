@@ -17,11 +17,12 @@ public static class JobRules
         && (job.ValidThrough is null || job.ValidThrough >= now);
 
     /// <summary>
-    /// Only a real, recent posted date counts as "Novo". Estimated dates
-    /// (derived by Joberty from the expiry date) never trigger the badge.
+    /// Only a real posted date from the last 24 hours counts as "Novo".
+    /// Estimated dates (derived by Joberty from the expiry date) never
+    /// trigger the badge.
     /// </summary>
     public static bool IsNew(JobPosting job, DateTimeOffset now) =>
         !job.PostedAtEstimated
         && job.PostedAt is { } postedAt
-        && postedAt >= now.AddDays(-3);
+        && postedAt >= now.AddHours(-24);
 }

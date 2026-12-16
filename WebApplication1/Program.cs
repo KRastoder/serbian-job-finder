@@ -132,10 +132,11 @@ app.MapGet("/api/jobs", async (
     var levelFilter = SeniorityClassifier.ParseFilter(levels);
     var locationId = JobLocationCatalog.NormalizeId(location);
     var workId = WorkModeCatalog.NormalizeId(work);
-    var window = days is 1 or 7 or 14 or 30 or 365 ? days.Value : 30;
-    var newestFirst = sort is not null
-        && (sort.Equals("newest", StringComparison.OrdinalIgnoreCase)
-            || sort.Equals("najnovije", StringComparison.OrdinalIgnoreCase));
+    var window = days is 0 or 1 or 7 or 14 or 30 or 365 ? days.Value : 7;
+    // Newest-first is the default; "local" keeps the Serbia-first grouping.
+    var newestFirst = sort is null
+        || !(sort.Equals("local", StringComparison.OrdinalIgnoreCase)
+            || sort.Equals("lokalno", StringComparison.OrdinalIgnoreCase));
     var result = await search.SearchAsync(
         resolved,
         levelFilter,

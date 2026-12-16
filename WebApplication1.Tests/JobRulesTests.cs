@@ -53,10 +53,10 @@ public sealed class JobRulesTests
     }
 
     [Fact]
-    public void IsNew_RecentRealDateCounts()
+    public void IsNew_RealDateWithinLast24HoursCounts()
     {
-        Assert.True(JobRules.IsNew(Job(Now.AddDays(-1)), Now));
-        Assert.True(JobRules.IsNew(Job(Now.AddDays(-3)), Now));
+        Assert.True(JobRules.IsNew(Job(Now.AddHours(-1)), Now));
+        Assert.True(JobRules.IsNew(Job(Now.AddHours(-24)), Now));
     }
 
     [Fact]
@@ -66,9 +66,10 @@ public sealed class JobRulesTests
     }
 
     [Fact]
-    public void IsNew_OldOrMissingDateDoesNotCount()
+    public void IsNew_OlderThan24HoursOrMissingDateDoesNotCount()
     {
-        Assert.False(JobRules.IsNew(Job(Now.AddDays(-4)), Now));
+        Assert.False(JobRules.IsNew(Job(Now.AddHours(-24).AddMinutes(-1)), Now));
+        Assert.False(JobRules.IsNew(Job(Now.AddDays(-3)), Now));
         Assert.False(JobRules.IsNew(Job(null), Now));
     }
 }
