@@ -7,7 +7,7 @@ const REFRESH_FOLLOW_UP_MS = 2_000;
 const MAX_REFRESH_FOLLOW_UPS = 15;
 const REQUEST_TIMEOUT_MS = 25_000;
 const ALL_LEVELS = ["intern", "junior", "medior", "senior"];
-const DAY_OPTIONS = [0, 1, 7, 14, 30, 365];
+const DAY_OPTIONS = [0, 7, 14, 30, 365];
 const DEFAULT_DAYS = 7;
 const DEFAULT_SORT = "newest";
 const PREFS_VERSION = "2";
@@ -53,7 +53,6 @@ const WORK_MODE_LABELS = {
 
 const DAY_PHRASES = {
   0: "danas",
-  1: "u poslednja 24 sata",
   7: "u poslednjih 7 dana",
   14: "u poslednje 2 nedelje",
   30: "u poslednjih mesec dana",
@@ -72,6 +71,10 @@ const MONTHS_FULL = [
   "jul", "avgust", "septembar", "oktobar", "novembar", "decembar"
 ];
 
+const WEEKDAYS = [
+  "nedelja", "ponedeljak", "utorak", "sreda", "četvrtak", "petak", "subota"
+];
+
 const SOURCES = [
   ["helloworld", "HelloWorld"],
   ["infostud", "Infostud"],
@@ -84,8 +87,8 @@ const SOURCES = [
 ];
 
 const THEME_COLORS = {
-  light: "#ffffff",
-  dark: "#000000"
+  light: "#f4efe4",
+  dark: "#14120f"
 };
 
 const state = {
@@ -115,9 +118,16 @@ const state = {
   etagKey: null,
   stream: null,
   streamKey: null,
+  streamOpen: false,
   streamRetryTimer: null,
   streamAttempts: 0,
   streamRefreshPending: false,
+  pendingPayload: null,
+  pendingNewIds: new Set(),
+  lastRenderedDay: null,
+  dayGroups: new Map(),
+  resultCount: 0,
+  sheetDirty: false,
   autoTimer: null,
   filterTimer: null,
   toastTimer: null
@@ -138,6 +148,7 @@ const elements = {
   searchState: document.querySelector("#search-state"),
   progress: document.querySelector("#progress"),
   resultsHead: document.querySelector("#results-head"),
+  dateline: document.querySelector("#results-dateline"),
   resultsKicker: document.querySelector("#results-kicker"),
   resultsTitle: document.querySelector("#results-heading"),
   resultsSub: document.querySelector("#results-sub"),
@@ -155,6 +166,16 @@ const elements = {
   srStatus: document.querySelector("#sr-status"),
   themeToggle: document.querySelector("#theme-toggle"),
   themeColor: document.querySelector("#theme-color"),
+  rail: document.querySelector(".rail"),
+  finderFoot: document.querySelector(".finder-foot"),
+  filterToggle: document.querySelector("#filter-toggle"),
+  filterCount: document.querySelector("#filter-count"),
+  filterSheet: document.querySelector("#filter-sheet"),
+  filterSheetSlot: document.querySelector("#filter-sheet-slot"),
+  filterSheetClose: document.querySelector("#filter-sheet-close"),
+  filterSheetApply: document.querySelector("#filter-sheet-apply"),
+  newPill: document.querySelector("#new-pill"),
+  newPillLabel: document.querySelector("#new-pill-label"),
   jobTemplate: document.querySelector("#job-template"),
   skeletonTemplate: document.querySelector("#skeleton-template")
 };
@@ -189,6 +210,19 @@ function normalizeChoice(value, allowed) {
   return allowed.includes(key) ? key : allowed[0];
 }
 
+function normalizeDays(value) {
+  const parsed = value === null || value === undefined || value === "" ? NaN : Number(value);
+
+  // "24 sata" (days=1) is no longer a separate UI option. Map old links and
+  // saved preferences to "Danas" so they still open the live lane; the API
+  // keeps accepting days=1 for rolling-24h callers.
+  if (parsed === 1) {
+    return 0;
+  }
+
+  return DAY_OPTIONS.includes(parsed) ? parsed : DEFAULT_DAYS;
+}
+
 function storedPreferences() {
   try {
     // Version 1 stored the old "Mesec" + "Lokalno prvo" defaults for every
@@ -215,10 +249,7 @@ function initialPreferences() {
   const params = new URLSearchParams(window.location.search);
   const stored = storedPreferences();
   const rawDays = params.has("days") ? params.get("days") : stored.days;
-  const parsedDays = rawDays === null || rawDays === undefined || rawDays === ""
-    ? NaN
-    : Number(rawDays);
-  const dayValue = DAY_OPTIONS.includes(parsedDays) ? parsedDays : DEFAULT_DAYS;
+  const dayValue = normalizeDays(rawDays);
   const levelValue = params.has("levels") ? params.get("levels") : stored.levels;
   const locationValue = params.has("location") ? params.get("location") : stored.location;
   const workValue = params.has("work") ? params.get("work") : stored.work;
@@ -252,7 +283,7 @@ function applyPreferences(preferences) {
     input.checked = !allLevels && selectedLevels.has(input.value);
   });
 
-  const days = DAY_OPTIONS.includes(preferences.days) ? preferences.days : DEFAULT_DAYS;
+  const days = normalizeDays(preferences.days);
   elements.dayInputs.forEach((input) => {
     input.checked = Number(input.value) === days;
   });
@@ -355,6 +386,7 @@ function rememberQuery(query) {
   }
 
   window.history.replaceState(null, "", url);
+  updateFilterToggle();
 }
 
 function scheduleFilterSearch() {
@@ -362,6 +394,11 @@ function scheduleFilterSearch() {
 
   const query = readQuery();
   rememberQuery(query);
+
+  if (elements.filterSheet?.open) {
+    state.sheetDirty = true;
+    updateSheetApplyLabel(true);
+  }
 
   // Coalesce rapid taps on level and date pills into one request.
   state.filterTimer = window.setTimeout(() => {
@@ -550,6 +587,176 @@ function formatDeadline(value) {
   return `Do ${date.getDate()}. ${MONTHS_SHORT[date.getMonth()]}${year}`;
 }
 
+function formatDateline(now = new Date()) {
+  return `Beograd · ${WEEKDAYS[now.getDay()]}, ${now.getDate()}. ${MONTHS_FULL[now.getMonth()]} ${now.getFullYear()}.`;
+}
+
+function dayKeyFor(job) {
+  if (!job.postedAt) {
+    return "unknown";
+  }
+
+  const date = new Date(job.postedAt);
+
+  if (Number.isNaN(date.getTime())) {
+    return "unknown";
+  }
+
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function dayLabelFor(job) {
+  if (dayKeyFor(job) === "unknown") {
+    return "Nedavno";
+  }
+
+  const date = new Date(job.postedAt);
+  const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 86_400_000);
+
+  if (days <= 0) {
+    return "Danas";
+  }
+
+  if (days === 1) {
+    return "Juče";
+  }
+
+  const year = date.getFullYear() !== new Date().getFullYear() ? ` ${date.getFullYear()}.` : "";
+  return `${date.getDate()}. ${MONTHS_FULL[date.getMonth()]}${year}`;
+}
+
+function buildDayGroups(jobs) {
+  const groups = new Map();
+
+  for (const job of jobs) {
+    const key = dayKeyFor(job);
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        label: dayLabelFor(job),
+        count: 0,
+        today: dayLabelFor(job) === "Danas"
+      });
+    }
+
+    groups.get(key).count += 1;
+  }
+
+  return groups;
+}
+
+function createDayRule(group) {
+  const rule = document.createElement("div");
+  rule.className = "day-rule";
+  rule.dataset.day = group.key;
+
+  if (group.today) {
+    rule.dataset.today = "true";
+  }
+
+  const label = document.createElement("span");
+  label.className = "day-label";
+  label.textContent = group.label;
+
+  const count = document.createElement("span");
+  count.className = "day-count";
+  count.textContent = positionsLabel(group.count);
+
+  rule.append(label, count);
+  return rule;
+}
+
+function updateFilterToggle() {
+  if (!elements.filterToggle || !elements.filterCount) {
+    return;
+  }
+
+  const query = readQuery();
+  let count = 0;
+
+  if (query.role !== "all") count += 1;
+  if (query.location !== "sve") count += 1;
+  if (query.work !== "sve") count += 1;
+  if (query.levels.length > 0) count += 1;
+  if (query.days !== DEFAULT_DAYS) count += 1;
+  if (query.sort !== DEFAULT_SORT) count += 1;
+
+  elements.filterCount.hidden = count === 0;
+  elements.filterCount.textContent = String(count);
+}
+
+function resultApplyLabel(count) {
+  if (!Number.isFinite(count) || count <= 0) {
+    return "Prikaži rezultate";
+  }
+
+  const noun = pluralSr(count, { one: "poziciju", few: "pozicije", many: "pozicija" });
+  return `Prikaži ${count} ${noun}`;
+}
+
+function updateSheetApplyLabel(pending = false) {
+  if (!elements.filterSheetApply) {
+    return;
+  }
+
+  if (pending) {
+    elements.filterSheetApply.textContent = "Primenjujem filtere…";
+    return;
+  }
+
+  elements.filterSheetApply.textContent = state.hasResults
+    ? resultApplyLabel(state.resultCount)
+    : "Prikaži rezultate";
+}
+
+function newPositionsPillLabel(count) {
+  const category = pluralCategory(count);
+
+  if (category === "one") {
+    return `${count} nova pozicija · Prikaži`;
+  }
+
+  if (category === "few") {
+    return `${count} nove pozicije · Prikaži`;
+  }
+
+  return `${count} novih pozicija · Prikaži`;
+}
+
+function clearPendingNew() {
+  state.pendingPayload = null;
+  state.pendingNewIds = new Set();
+
+  if (elements.newPill) {
+    elements.newPill.hidden = true;
+  }
+}
+
+function scrollToResults() {
+  if (!elements.resultsHead) {
+    return;
+  }
+
+  const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const offset = window.matchMedia?.("(max-width: 900px)").matches ? 76 : 16;
+  const top = elements.resultsHead.getBoundingClientRect().top + window.scrollY - offset;
+  window.scrollTo({ top: Math.max(0, top), behavior: reduceMotion ? "auto" : "smooth" });
+}
+
+function driveStreamState() {
+  const liveLane = isLiveQuery(state.lastQuery);
+  const value = state.stream && state.streamOpen
+    ? "live"
+    : liveLane
+      ? "polling"
+      : "idle";
+
+  if (document.body.dataset.stream !== value) {
+    document.body.dataset.stream = value;
+  }
+}
+
 function companyInitials(company) {
   const words = (company || "")
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
@@ -576,7 +783,7 @@ function syncBusyUi() {
   elements.progress.classList.toggle("is-active", lockControls);
   elements.button.classList.toggle("is-loading", searchBusy || updateBusy);
   elements.button.disabled = lockControls;
-  elements.buttonLabel.textContent = searchBusy ? "Pretražujem…" : "Nađi posao";
+  elements.buttonLabel.textContent = searchBusy ? "Osvežavam…" : "Osveži pretragu";
   elements.updateButton.classList.toggle("is-busy", updateBusy);
   elements.updateButton.disabled = lockControls || !state.hasResults;
   elements.updateButtonLabel.textContent = updateBusy ? "Osvežavam…" : "Osveži";
@@ -704,7 +911,7 @@ function renderEmpty(data, query) {
   icon.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="10.8" cy="10.8" r="6.7" /><path d="m16 16 4.2 4.2" /></svg>';
 
   const heading = document.createElement("h3");
-  heading.textContent = "Nema rezultata za ove filtere.";
+  heading.textContent = "Ništa u ovom preseku.";
 
   const failed = data.sources.filter((source) => source.enabled && !source.ok);
   const roleText = query.role === "all"
@@ -712,7 +919,7 @@ function renderEmpty(data, query) {
     : `pozicija za ulogu „${roleLabel(query.role)}”`;
 
   const text = document.createElement("p");
-  text.textContent = `Nema ${roleText} za izabrane filtere. Proširi pretragu ili ukloni neki filter.${failed.length > 0 ? " Neki sajtovi trenutno nisu dostupni." : ""}`;
+  text.textContent = `Za izabrane filtere nema ${roleText}. Proširi pretragu ili ukloni neki filter.${failed.length > 0 ? " Neki sajtovi trenutno nisu dostupni." : ""}`;
 
   wrapper.append(icon, heading, text);
 
@@ -735,9 +942,9 @@ function renderEmpty(data, query) {
 
   if (query.days < 30) {
     addAction(
-      query.days <= 1 ? "Proširi na nedelju dana" : "Proširi na mesec dana",
+      query.days === 0 ? "Proširi na nedelju dana" : "Proširi na mesec dana",
       (next) => {
-        next.days = query.days <= 1 ? 7 : 30;
+        next.days = query.days === 0 ? 7 : 30;
       }
     );
   } else if (query.days === 30) {
@@ -883,6 +1090,8 @@ function hideLoadMore() {
   state.visibleJobs = [];
   state.renderedCount = 0;
   state.freshIds = new Set();
+  state.lastRenderedDay = null;
+  state.dayGroups = new Map();
   elements.loadMoreWrap.hidden = true;
 }
 
@@ -899,24 +1108,50 @@ function updateLoadMore() {
   elements.loadMoreWrap.hidden = false;
 }
 
-function appendJobs(jobs, freshIds) {
+function renderJobSequence(jobs, freshIds, append) {
+  // Newest-first feed reads like a daily paper: each posting date gets its own
+  // ruled, sticky desk header. Local-first is a flat ranking, so no headers.
+  const grouped = state.lastQuery?.sort === "newest";
   const fragment = document.createDocumentFragment();
 
+  if (!append) {
+    state.lastRenderedDay = null;
+    state.dayGroups = grouped ? buildDayGroups(state.visibleJobs) : new Map();
+  }
+
   jobs.forEach((job, index) => {
+    if (grouped) {
+      const key = dayKeyFor(job);
+
+      if (key !== state.lastRenderedDay) {
+        const label = dayLabelFor(job);
+        const group = state.dayGroups.get(key) || {
+          key,
+          label,
+          count: jobs.length,
+          today: label === "Danas"
+        };
+        fragment.append(createDayRule(group));
+        state.lastRenderedDay = key;
+      }
+    }
+
     fragment.append(createJob(job, index, freshIds));
   });
 
-  elements.jobs.append(fragment);
+  if (append) {
+    elements.jobs.append(fragment);
+  } else {
+    elements.jobs.replaceChildren(fragment);
+  }
+}
+
+function appendJobs(jobs, freshIds) {
+  renderJobSequence(jobs, freshIds, true);
 }
 
 function renderJobs(jobs, freshIds) {
-  const fragment = document.createDocumentFragment();
-
-  jobs.forEach((job, index) => {
-    fragment.append(createJob(job, index, freshIds));
-  });
-
-  elements.jobs.replaceChildren(fragment);
+  renderJobSequence(jobs, freshIds, false);
 }
 
 function updateFreshness() {
@@ -1024,8 +1259,10 @@ function closeStream() {
   }
 
   state.streamKey = null;
+  state.streamOpen = false;
   state.streamAttempts = 0;
   state.streamRefreshPending = false;
+  driveStreamState();
 }
 
 function scheduleStreamReconnect(key) {
@@ -1067,6 +1304,8 @@ function connectStream(key, query) {
   }
 
   state.stream = source;
+  state.streamOpen = false;
+  driveStreamState();
 
   source.addEventListener("open", () => {
     if (state.stream !== source) {
@@ -1074,6 +1313,8 @@ function connectStream(key, query) {
     }
 
     state.streamAttempts = 0;
+    state.streamOpen = true;
+    driveStreamState();
   });
 
   source.addEventListener("snapshot", (event) => {
@@ -1108,7 +1349,9 @@ function connectStream(key, query) {
 
     source.close();
     state.stream = null;
+    state.streamOpen = false;
     state.streamAttempts += 1;
+    driveStreamState();
 
     if (state.lastQuery && queryKey(state.lastQuery) === key) {
       // Resume adaptive polling immediately while the stream reconnects.
@@ -1184,16 +1427,30 @@ function renderResponse(data, context) {
   const signature = data.jobs.map((job) => job.id).join("|");
   const listChanged = signature !== state.signature || data.jobs.length === 0;
   const listCleared = elements.jobs.querySelector(".job-card") === null;
+  const sheetOpen = Boolean(elements.filterSheet?.open);
+  // If the reader is deep in the list, hold incoming jobs behind a pill so the
+  // feed doesn't jump under their eyes. Only deferral on quiet auto refreshes.
+  const deferRender = !isFirstResult && !queryChanged && newIds.size > 0
+    && context.trigger === "auto" && !context.forceRender && !sheetOpen
+    && state.hasResults
+    && window.scrollY > Math.min(window.innerHeight * 0.6, 520);
 
   state.hasResults = true;
   state.lastError = false;
   state.freshnessError = false;
   state.lastFetchedAt = new Date(data.fetchedAt);
   state.refreshing = data.refreshing === true;
-  state.jobIds = new Set(data.jobs.map((job) => job.id));
-  state.signature = signature;
   state.queryKey = currentKey;
   state.lastQuery = { ...context.query, levels: [...context.query.levels] };
+
+  if (deferRender) {
+    state.pendingPayload = { data, context };
+    state.pendingNewIds = new Set(newIds);
+  } else {
+    state.jobIds = new Set(data.jobs.map((job) => job.id));
+    state.signature = signature;
+    clearPendingNew();
+  }
 
   const speedLabel = state.refreshing
     ? "Osvežavam"
@@ -1204,6 +1461,7 @@ function renderResponse(data, context) {
         : `${context.elapsed.toFixed(1).replace(".", ",")} s`;
 
   const jobCount = data.jobs.length;
+  state.resultCount = jobCount;
   elements.resultsHead.hidden = false;
   elements.resultsTitle.textContent = data.roleLabel;
   elements.resultsSub.textContent = describeQuery(context.query);
@@ -1219,7 +1477,7 @@ function renderResponse(data, context) {
   if (jobCount === 0) {
     renderEmpty(data, context.query);
     hideLoadMore();
-  } else if (listChanged || listCleared) {
+  } else if (!deferRender && (listChanged || listCleared)) {
     state.visibleJobs = data.jobs;
     state.freshIds = newIds;
     state.renderedCount = Math.min(RENDER_CHUNK, data.jobs.length);
@@ -1233,10 +1491,23 @@ function renderResponse(data, context) {
     updateFreshness();
   }
 
-  if (newIds.size > 0) {
+  updateSheetApplyLabel();
+
+  if (queryChanged && !isFirstResult && !elements.filterSheet?.open) {
+    scrollToResults();
+  }
+
+  if (deferRender) {
+    state.pendingUpdateToast = false;
+    elements.newPillLabel.textContent = newPositionsPillLabel(newIds.size);
+    elements.newPill.hidden = false;
+    announce(`${newPositionsMessage(newIds.size)} Prikaži nove pozicije.`);
+  } else if (newIds.size > 0) {
     state.pendingUpdateToast = false;
     const message = newPositionsMessage(newIds.size);
-    showToast(message);
+    if (!context.fromPill) {
+      showToast(message);
+    }
     announce(message);
   } else if (state.pendingUpdateToast && !state.refreshing) {
     // The manual update may have been answered from cache while a background
@@ -1263,6 +1534,8 @@ function renderError(message) {
   state.jobIds = new Set();
   state.signature = "";
   state.refreshing = false;
+  state.resultCount = 0;
+  clearPendingNew();
   elements.resultsHead.hidden = false;
   elements.resultsTitle.textContent = roleLabel(state.lastQuery?.role || elements.role.value);
   elements.resultsKicker.textContent = "Pretraga nije uspela";
@@ -1280,7 +1553,7 @@ function renderError(message) {
   icon.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 7v6" /><circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none" /></svg>';
 
   const heading = document.createElement("h3");
-  heading.textContent = "Pretraga nije prošla.";
+  heading.textContent = "Izvori se nisu javili.";
 
   const text = document.createElement("p");
   text.textContent = message || "Nešto je pošlo po zlu pri proveri sajtova. Pokušaj ponovo za trenutak.";
@@ -1315,6 +1588,11 @@ async function runSearch(query, options = {}) {
   const requestId = ++state.activeRequest;
   const started = performance.now();
   const key = queryKey(query);
+
+  if (trigger !== "auto"
+    || (state.pendingPayload && queryKey(state.pendingPayload.context.query) !== key)) {
+    clearPendingNew();
+  }
 
   window.clearTimeout(state.autoTimer);
   state.autoTimer = null;
@@ -1450,6 +1728,8 @@ async function runSearch(query, options = {}) {
       closeStream();
     }
 
+    driveStreamState();
+
     if (!silent) {
       rememberQuery(query);
     }
@@ -1569,6 +1849,69 @@ async function loadRoles() {
   return state.roles;
 }
 
+function openFilterSheet() {
+  if (!elements.filterSheet
+    || typeof elements.filterSheet.showModal !== "function"
+    || elements.filterSheet.open) {
+    return;
+  }
+
+  state.sheetDirty = false;
+  elements.filterSheetSlot.append(elements.form, elements.finderFoot);
+  elements.filterToggle.setAttribute("aria-expanded", "true");
+  updateSheetApplyLabel();
+  elements.filterSheet.showModal();
+}
+
+function closeFilterSheet() {
+  if (elements.filterSheet?.open) {
+    elements.filterSheet.close();
+  }
+}
+
+elements.filterSheet?.addEventListener("close", () => {
+  elements.filterToggle.setAttribute("aria-expanded", "false");
+  // Return the same form nodes so all listeners and filter state survive.
+  elements.rail.insertBefore(elements.form, elements.progress);
+  elements.rail.insertBefore(elements.finderFoot, elements.progress);
+
+  if (state.sheetDirty || queryKey(readQuery()) !== state.queryKey) {
+    state.sheetDirty = false;
+    window.setTimeout(scrollToResults, 0);
+  } else {
+    state.sheetDirty = false;
+  }
+});
+
+elements.filterSheet?.addEventListener("click", (event) => {
+  if (event.target === elements.filterSheet) {
+    closeFilterSheet();
+  }
+});
+
+elements.filterToggle?.addEventListener("click", openFilterSheet);
+elements.filterSheetClose?.addEventListener("click", closeFilterSheet);
+elements.filterSheetApply?.addEventListener("click", closeFilterSheet);
+
+elements.newPill?.addEventListener("click", () => {
+  const pending = state.pendingPayload;
+
+  if (!pending) {
+    clearPendingNew();
+    return;
+  }
+
+  clearPendingNew();
+  renderResponse(pending.data, {
+    ...pending.context,
+    forceRender: true,
+    fromPill: true,
+    trigger: "pill"
+  });
+
+  scrollToResults();
+});
+
 elements.form.addEventListener("submit", (event) => {
   event.preventDefault();
   window.clearTimeout(state.filterTimer);
@@ -1578,6 +1921,10 @@ elements.form.addEventListener("submit", (event) => {
     skeletons: true,
     trigger: "search"
   });
+
+  if (elements.filterSheet?.open) {
+    elements.filterSheet.close();
+  }
 });
 
 elements.updateButton.addEventListener("click", () => {
@@ -1642,10 +1989,10 @@ elements.levelInputs.forEach((input) => {
 
 elements.dayInputs.forEach((input) => {
   input.addEventListener("change", () => {
-    // "Danas" and 24h are live views: default them to chronological order so
-    // a fresh remote post is not hidden under older local listings. The user
-    // can still switch back to "Lokalno prvo" afterwards.
-    if (input.checked && Number(input.value) <= 1 && elements.sort.value === "local") {
+    // "Danas" is a live view: default it to chronological order so a fresh
+    // remote post is not hidden under older local listings. The user can
+    // still switch back to "Lokalno prvo" afterwards.
+    if (input.checked && Number(input.value) === 0 && elements.sort.value === "local") {
       elements.sort.value = "newest";
     }
 
@@ -1686,6 +2033,19 @@ document.addEventListener("visibilitychange", () => {
 });
 
 if (window.matchMedia) {
+  const mobileDesk = window.matchMedia("(max-width: 900px)");
+  const onDeskChange = (event) => {
+    if (!event.matches && elements.filterSheet?.open) {
+      closeFilterSheet();
+    }
+  };
+
+  if (mobileDesk.addEventListener) {
+    mobileDesk.addEventListener("change", onDeskChange);
+  } else if (mobileDesk.addListener) {
+    mobileDesk.addListener(onDeskChange);
+  }
+
   const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
 
   if (colorScheme.addEventListener) {
@@ -1700,9 +2060,13 @@ if (window.matchMedia) {
 window.setInterval(updateFreshness, 1_000);
 
 driveTheme();
+elements.dateline.textContent = formatDateline();
+driveStreamState();
 
 loadRoles().then(() => {
   applyPreferences(initialPreferences());
+  updateFilterToggle();
+  updateSheetApplyLabel();
   const query = readQuery();
   runSearch(query, { skeletons: true, trigger: "search" });
 });

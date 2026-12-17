@@ -29,15 +29,24 @@ dotnet test serbian-job-finder.slnx
 | Feature | Description |
 |---------|-------------|
 | **8 Sources** | 4 local (Infostud, HelloWorld, Joberty, LinkedIn) + 4 remote (Jooble, We Work Remotely, Remote OK, Jobicy) |
-| **Serbia-Native Filters** | Role, city (`Beograd`, `Novi Sad`, `Niš`, `Kragujevac`), `Remote`, `Inostranstvo`; work mode `Remote` / `Hibrid` / `Na lokaciji`; level; posted today, 24h, 7 days (default), 14 days, 30 days, or 1 year |
+| **Serbia-Native Filters** | Role, city (`Beograd`, `Novi Sad`, `Niš`, `Kragujevac`), `Remote`, `Inostranstvo`; work mode `Remote` / `Hibrid` / `Na lokaciji`; level; posted today (`Danas`), 7 days (default), 14 days, 30 days, or 1 year |
 | **Smart Matching** | Cyrillic ↔ Latin transliteration and diacritic folding for titles, skills, cities, levels, and dedupe |
-| **Live Updates** | Defaults to the newest-first last 7 days. The `Danas` / `24h` live lane keeps an SSE channel open so the server pushes a lightweight “snapshot ready” event; polling drops to a 120s fallback. Other views refresh every minute. Polls are conditional (`If-None-Match` → `304`) and responses are Brotli/Gzip-compressed. **Osveži** answers instantly from cache and refreshes in the background; **Novo** badge marks jobs newly arriving since the previous poll or really posted in the last 24h (estimated dates never count) |
-| **Serbian UX** | Latin-script labels, Serbian pluralization (`1 pozicija`, `2 pozicije`, `5 pozicija`), deterministic dates (`Danas`, `Juče`, `Pre 3 dana`, `Do 15. jan.`), one-click empty-state recovery buttons. Filters apply live (debounced) as soon as any control changes; level pills include a `Svi nivoi` reset and selecting one level switches to just that level |
-| **Dark/Light Mode** | System-aware, persisted, no gradients — clean editorial design |
+| **Live Updates** | Defaults to the newest-first last 7 days. The `Danas` live lane keeps an SSE channel open so the server pushes a lightweight “snapshot ready” event; polling drops to a 120s fallback. Other views refresh every minute. Polls are conditional (`If-None-Match` → `304`) and responses are Brotli/Gzip-compressed. **Osveži** answers instantly from cache and refreshes in the background; **Novo** marks jobs newly arriving since the previous poll or really posted in the last 24h (estimated dates never count). When arrivals land while you are scrolled deep in the feed, they wait behind a **„N novih pozicija · Prikaži”** pill instead of shifting the list under you |
+| **Serbian UX** | Latin-script labels, Serbian pluralization (`1 pozicija`, `2 pozicije`, `5 pozicija`), deterministic dates (`Danas`, `Juče`, `Pre 3 dana`, `Do 15. jan.`), Serbian month/weekday names, one-click empty-state recovery buttons. Filters apply live (debounced) as soon as any control changes; level pills include a `Svi nivoi` reset and selecting one level switches to just that level. Newest-first results are grouped under sticky day rules (`Danas`, `Juče`, `17. decembar`); the rail’s primary button is `Osveži pretragu` because filters already apply themselves |
+| **Editorial „Redakcija” UI** | Newspaper-editorial look: self-hosted Newsreader serif headlines on warm paper (light) or a night desk (dark), red signal accent, masthead with Serbian dateline, numbered filter rubrics, source ledger, ruled job listings instead of floating cards, and a colophon footer. System-aware theme, persisted via `localStorage` (`sjf-theme`), respects `prefers-reduced-motion` |
 | **Server-Side Filtering** | Separate full (365-day) and live (`Danas` / 24h) snapshots cached per role; level, date, location, and work-mode filters are applied server-side from the cached snapshot |
 | **Trustworthy Data** | Expired postings hidden, normalized dedupe across legal suffixes, estimated Joberty dates shown as `≈` (never „Novo”), normalized Serbian salaries (`neto 1.200–1.500 EUR / mesec`) |
 | **Remote Eligibility** | Worldwide / Europe / EMEA remote roles are kept; country-locked and EU-only / EU-work-authorization roles are filtered out |
 | **Health Endpoint** | `GET /api/health` reports per-source status, counts, and failure history from memory |
+
+### „Redakcija” UI Notes
+- **Masthead & dateline:** `posao.` with a red period that pulses while the live SSE stream is open; the results top line shows `Beograd · četvrtak, 17. decembar 2026.` and a `Srbija + remote · IT oglasi` edition tag.
+- **Source ledger:** compact source chips with per-source counts and status (`isklj.` for disabled, error accent on failure) sit between rules above the listings.
+- **Listings:** ruled rows with serif monograms, source/location overline, serif job title with an underline sweep on hover, quiet `#` skill tags, salary/deadline meta, and a stamp-style `Otvori oglas ↗` action. `NOVO` stamps mark fresh arrivals; results still render in chunks of 60.
+- **Live lanes:** the rail `Osveži pretragu` and header `Osveži` controls fetch immediately; filter changes trigger a debounced search and return to the top of the results. In the live `Danas` lane the status square and brand period turn red; polling-only views show the red square without animation.
+- **Deferred arrivals:** on quiet auto-refreshes only, if there are new jobs, the filter sheet is closed, and the reader is scrolled past ~520px, the new payload waits behind the fixed pill. Header counts and freshness still update; clicking the pill renders the pending jobs with fresh-row washes and scrolls to the results heading. Manual refresh or filter changes render immediately.
+- **Mobile (`≤ 900px`):** the rail collapses into a sticky desk bar (brand, `Filteri` with active-filter count, theme toggle). The shared form nodes move into a native `<dialog>` bottom sheet, with `Prikaži N pozicija/pozicije/pozicija` reflecting live counts; closing returns the same form nodes to the rail so listeners and preferences survive. At `≤ 600px` the desk bar is 56px, day rules stick below it, and source chips scroll horizontally.
+- **Accessibility:** semantic landmarks, focus-visible rings, `role="status"` live regions, modal dialog focus handling, 40–46px touch targets on mobile, and a global `prefers-reduced-motion` rule.
 
 ---
 
@@ -121,11 +130,13 @@ WebApplication1/
 │   ├── RemoteOkSource.cs         # Public JSON API
 │   └── JobicySource.cs           # Public remote jobs API
 └── wwwroot/
-    ├── index.html                # Serbian shell, templates, semantic markup
-    ├── css/app.css               # Light/dark, accessible contrast, responsive, 40–48px mobile targets
+    ├── index.html                # Serbian editorial shell, job/skeleton templates, filter <dialog>
+    ├── favicon.svg               # Paper tile, serif “p”, red period
+    ├── fonts/                    # Self-hosted Newsreader Variable: latin + latin-ext, normal + italic
+    ├── css/app.css               # „Redakcija” tokens, light/dark, ruled listings, responsive + reduced motion
     └── js/
         ├── theme.js              # Pre-paint theme bootstrap (external so CSP allows no inline scripts)
-        └── app.js                # Search, filters, Serbian plurals/dates, SSE + adaptive polling, ETag, update
+        └── app.js                # Search, filters, day groups, pending-arrivals pill, filter sheet, SSE + polling, ETag
 WebApplication1.Tests/            # xUnit tests for pure logic + JobSearchService (371 tests)
 serbian-job-finder.slnx           # Solution including app + tests
 ```
@@ -161,7 +172,7 @@ serbian-job-finder.slnx           # Solution including app + tests
 
 **`/api/health` response:** `status` is `starting` (no source checked yet), `ok`, or `degraded` (any enabled source currently failing). Each entry in `sources` carries `id`, `label`, `ok`, `enabled`, `count`, `message`, `lastCheckedAt`, `lastSuccessAt`, `successCount`, `failureCount`. A disabled source (Jooble without a key) is `enabled: false`, `ok: true` and does not degrade the overall status. A board in failure cooldown or serving its last-good jobs still reports `ok: false`; the last failure stays visible until a real fetch succeeds again.
 
-**UI preferences:** `role`, `location`, `work`, `sort`, `levels`, `days` are mirrored into the URL query string and (only preferences) `localStorage` keys `sjf-role`, `sjf-location`, `sjf-work`, `sjf-sort`, `sjf-levels`, `sjf-days`, `sjf-prefs-version`, `sjf-theme`. Changing any filter stores it and runs the search automatically after a 220 ms debounce, so rapid taps coalesce into one request. Older stored `Mesec` / `Lokalno prvo` defaults are ignored once so visitors pick up the newer 7-day newest-first defaults while keeping their role, location, work and level choices.
+**UI preferences:** `role`, `location`, `work`, `sort`, `levels`, `days` are mirrored into the URL query string and (only preferences) `localStorage` keys `sjf-role`, `sjf-location`, `sjf-work`, `sjf-sort`, `sjf-levels`, `sjf-days`, `sjf-prefs-version`, `sjf-theme`. Changing any filter stores it and runs the search automatically after a 220 ms debounce, so rapid taps coalesce into one request. Older stored `Mesec` / `Lokalno prvo` defaults are ignored once so visitors pick up the newer 7-day newest-first defaults while keeping their role, location, work and level choices. The freshness control is a single 5-way row (`Danas`, `7 dana`, `14 dana`, `30 dana`, `Godina`); a legacy `days=1` (`24 sata`) URL or saved value is mapped to `Danas` (`days=0`), while the API still accepts `days=1` for rolling-24h callers.
 
 ---
 
@@ -217,4 +228,4 @@ dotnet test serbian-job-finder.slnx
 - **Frontend**: Vanilla JavaScript (single `/js/app.js`, no build step), CSS custom properties, semantic HTML
 - **Parsing**: AngleSharp (HTML), `System.Text.Json` (JSON), LINQ to XML (RSS)
 - **Tests**: xUnit, `Microsoft.NET.Test.Sdk`, Coverlet
-- **Fonts**: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "Segoe UI", system-ui`
+- **Fonts**: Self-hosted `Newsreader` Variable (latin + latin-ext, normal + italic, ~194 KB) for editorial serif headlines and job titles; system UI sans for controls. No external font requests

@@ -6,8 +6,10 @@
   <meta name="color-scheme" content="light dark" />
   <title>posao. — IT poslovi u Srbiji</title>
   <meta name="description" content="Najbrži način da pronađeš IT posao u Srbiji. Pretražuje 8 sajtova (Infostud, HelloWorld, Joberty, LinkedIn + Jooble, We Work Remotely, Remote OK, Jobicy) na jednom mestu. Filtriraj po ulozi, lokaciji, načinu rada, nivou i svežini. Uvek direktan link na originalni oglas." />
-  <meta name="theme-color" content="#ffffff" id="theme-color" />
+  <meta name="theme-color" content="#f4efe4" id="theme-color" />
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/newsreader-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="/fonts/newsreader-latin-ext-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
   <script src="/js/theme.js"></script>
   <link rel="stylesheet" href="/css/app.css" />
 </head>
@@ -17,12 +19,13 @@
       <div class="rail-head">
         <div class="rail-top">
           <a class="brand" href="/" aria-label="posao. početna">
-            <span class="brand-mark" aria-hidden="true">
-              <span></span><span></span>
-            </span>
             <span class="brand-name">posao<span class="brand-dot">.</span></span>
           </a>
           <div class="top-actions">
+            <button type="button" id="filter-toggle" class="filter-toggle" aria-controls="filter-sheet" aria-expanded="false">
+              <span>Filteri</span>
+              <span class="filter-toggle-count" id="filter-count" hidden></span>
+            </button>
             <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Prebaci na tamni režim" title="Prebaci na tamni režim">
               <svg class="icon icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                 <path d="M20.5 14.2A8.8 8.8 0 0 1 9.8 3.5a8.8 8.8 0 1 0 10.7 10.7Z" fill="currentColor" />
@@ -35,7 +38,7 @@
           </div>
         </div>
 
-        <p class="rail-eyebrow">IT poslovi · Srbija + remote</p>
+        <p class="rail-eyebrow">IT oglasi · Srbija + remote</p>
         <h1 class="rail-title">Pronađi svoj <em>sledeći</em> posao.</h1>
         <p class="rail-lede">Svi srpski IT sajtovi na jednom mestu. Filtriraj po ulozi, lokaciji, načinu rada, nivou i svežini. Otvori originalni oglas jednim klikom.</p>
       </div>
@@ -134,7 +137,6 @@
           <span class="field-label" id="days-label">Objavljeno</span>
           <div class="segmented" id="days-filters" role="radiogroup" aria-labelledby="days-label">
             <label><input type="radio" name="days" value="0" /><span>Danas</span></label>
-            <label><input type="radio" name="days" value="1" /><span>24 sata</span></label>
             <label><input type="radio" name="days" value="7" checked /><span>7 dana</span></label>
             <label><input type="radio" name="days" value="14" /><span>14 dana</span></label>
             <label><input type="radio" name="days" value="30" /><span>30 dana</span></label>
@@ -158,7 +160,7 @@
         </div>
 
         <button type="submit" id="search-button" class="search-button">
-          <span class="search-button-label">Nađi posao</span>
+          <span class="search-button-label">Osveži pretragu</span>
           <span class="search-button-icon" aria-hidden="true">
             <svg class="arrow-icon" viewBox="0 0 18 18" width="17" height="17" fill="none">
               <path d="M3.5 9h11M10 4.5 14.5 9 10 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
@@ -183,6 +185,10 @@
       <main class="feed">
         <section class="results" aria-labelledby="results-heading">
           <div class="results-head" id="results-head" hidden>
+            <div class="results-topline">
+              <p class="results-dateline" id="results-dateline">Beograd</p>
+              <p class="results-edition">Srbija + remote · IT oglasi</p>
+            </div>
             <div class="results-row">
               <div class="results-heading">
                 <p class="results-kicker" id="results-kicker">Sveže pozicije</p>
@@ -191,7 +197,7 @@
               </div>
               <div class="results-side">
                 <button type="button" id="update-button" class="update-button" title="Preuzmi najnovije oglase" disabled>
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M20 11a8 8 0 0 0-14.6-3.7L4 9" />
                     <path d="M4 4.5V9h4.5" />
                     <path d="M4 13a8 8 0 0 0 14.6 3.7L20 15" />
@@ -221,12 +227,31 @@
           <p class="footer-copy">Domaći i globalni IT sajtovi na jednom mestu. Globalni oglasi filtrirani na pozicije koje možeš da radiš odavde.<br />Svaki oglas vodi ka originalnom konkursu.</p>
         </div>
         <div class="footer-bottom">
-          <p class="footer-links">Izvori: <a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://www.joberty.com/sr/IT-jobs" target="_blank" rel="noopener">Joberty</a>, <a href="https://www.linkedin.com/jobs/search/?location=Serbia" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> i <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a>.</p>
+          <p class="footer-links"><span class="footer-rubric">Izvori</span><a href="https://www.helloworld.rs" target="_blank" rel="noopener">HelloWorld</a>, <a href="https://poslovi.infostud.com" target="_blank" rel="noopener">Infostud</a>, <a href="https://www.joberty.com/sr/IT-jobs" target="_blank" rel="noopener">Joberty</a>, <a href="https://www.linkedin.com/jobs/search/?location=Serbia" target="_blank" rel="noopener">LinkedIn</a>, <a href="https://jooble.org" target="_blank" rel="noopener">Jooble</a>, <a href="https://weworkremotely.com" target="_blank" rel="noopener">We Work Remotely</a>, <a href="https://remoteok.com" target="_blank" rel="noopener">Remote OK</a> i <a href="https://jobicy.com" target="_blank" rel="noopener">Jobicy</a>.</p>
           <p class="footer-fine">Javne stranice i API-ji, lagano keširani. Remote OK podaci korišćeni uz atribuciju. Bez naloga, bez baze.</p>
         </div>
       </footer>
     </div>
   </div>
+
+  <button type="button" id="new-pill" class="new-pill" hidden>
+    <span class="new-pill-dot" aria-hidden="true"></span>
+    <span id="new-pill-label">Nove pozicije · Prikaži</span>
+  </button>
+
+  <dialog id="filter-sheet" class="filter-sheet" aria-labelledby="filter-sheet-title">
+    <div class="sheet-head">
+      <div>
+        <p class="sheet-eyebrow">Redakcija</p>
+        <p class="sheet-title" id="filter-sheet-title">Filteri</p>
+      </div>
+      <button type="button" id="filter-sheet-close" class="sheet-close" aria-label="Zatvori filtere">Zatvori <span aria-hidden="true">×</span></button>
+    </div>
+    <div class="sheet-body" id="filter-sheet-slot"></div>
+    <div class="sheet-foot">
+      <button type="button" id="filter-sheet-apply" class="sheet-apply">Prikaži rezultate</button>
+    </div>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="sr-only" id="sr-status" aria-live="polite"></div>
@@ -239,21 +264,25 @@
     <article class="job-card">
       <div class="job-avatar" aria-hidden="true"></div>
       <div class="job-content">
+        <div class="job-overline">
+          <div class="job-overline-left">
+            <span class="source-badge"><span class="source-badge-dot" aria-hidden="true"></span><span class="source-badge-label"></span></span>
+            <span class="job-location"></span>
+          </div>
+          <div class="job-overline-right">
+            <span class="new-badge">Novo</span>
+            <time class="job-posted"></time>
+          </div>
+        </div>
         <div class="job-head">
           <div class="job-heading">
             <h3 class="job-title"><a target="_blank" rel="noopener"></a></h3>
-            <p class="job-company"><strong></strong><span class="job-location"></span></p>
-          </div>
-          <div class="job-aside">
-            <span class="new-badge">Novo</span>
-            <span class="level-badge"></span>
-            <time class="job-posted"></time>
+            <p class="job-company"><strong></strong><span class="job-company-sep" aria-hidden="true">·</span><span class="level-badge"></span></p>
           </div>
         </div>
         <div class="job-tags"></div>
         <div class="job-foot">
           <div class="job-meta">
-            <span class="source-badge"><span class="source-badge-dot" aria-hidden="true"></span><span class="source-badge-label"></span></span>
             <span class="job-salary" hidden></span>
             <span class="job-deadline" hidden></span>
           </div>
@@ -267,6 +296,10 @@
     <article class="skeleton-card" aria-hidden="true">
       <div class="skeleton-avatar skeleton-block"></div>
       <div class="skeleton-body">
+        <div class="skeleton-overline">
+          <span class="skeleton-line skeleton-source"></span>
+          <span class="skeleton-line skeleton-time"></span>
+        </div>
         <div class="skeleton-line skeleton-title"></div>
         <div class="skeleton-line skeleton-meta"></div>
         <div class="skeleton-tags">
@@ -275,7 +308,7 @@
           <span class="skeleton-line skeleton-tag"></span>
         </div>
         <div class="skeleton-foot">
-          <span class="skeleton-line skeleton-source"></span>
+          <span class="skeleton-line skeleton-salary"></span>
           <span class="skeleton-line skeleton-button"></span>
         </div>
       </div>
