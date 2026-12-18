@@ -19,7 +19,6 @@ public sealed class JobSearchService
     // every 20 seconds while targeted source caches keep board traffic light.
     private static readonly TimeSpan FreshLaneFor = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan KeepFor = TimeSpan.FromMinutes(20);
-    private static readonly TimeZoneInfo SerbiaTimeZone = ResolveSerbiaTimeZone();
     // A board that just failed is retried after this cooldown, so one dead
     // endpoint cannot stall every role rebuild against the same timeout.
     private static readonly TimeSpan SourceFailureCooldown = TimeSpan.FromMinutes(2);
@@ -328,9 +327,18 @@ public sealed class JobSearchService
             // domain) already confirmed the listing as IT.
             .Where(job => job.TechVerified || TechRelevance.IsTech(job.Title))
             .GroupBy(JobDedupe.Key, StringComparer.Ordinal)
+            // Prefer a real posted date over an estimated one, then the newer
+            // date, the curated local source, and finally the richer record so
+            // dedupe never discards salary/tags/location metadata.
             .Select(group => group
-                .OrderByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
+                .OrderByDescending(job => !job.PostedAtEstimated)
+                .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
                 .ThenByDescending(SourcePriority)
+                .ThenByDescending(job => !string.IsNullOrWhiteSpace(job.Salary))
+                .ThenByDescending(job => job.Tags?.Count ?? 0)
+                .ThenByDescending(job => !string.IsNullOrWhiteSpace(job.Location))
+                .ThenByDescending(job => !string.IsNullOrWhiteSpace(job.WorkMode))
+                .ThenByDescending(job => job.TechVerified)
                 .First())
             .OrderByDescending(LocalRelevance)
             .ThenByDescending(job => job.PostedAt ?? DateTimeOffset.MinValue)
@@ -570,27 +578,8 @@ public sealed class JobSearchService
 
         // days == 0 means "Danas": calendar today in Serbia, not a rolling
         // 24-hour window, so a job posted last night is not counted as today.
-        var localNow = TimeZoneInfo.ConvertTime(now, SerbiaTimeZone);
-        var localMidnight = DateTime.SpecifyKind(localNow.Date, DateTimeKind.Unspecified);
-        var offset = SerbiaTimeZone.GetUtcOffset(localMidnight);
-        return new DateTimeOffset(localMidnight, offset).ToUniversalTime();
-    }
-
-    private static TimeZoneInfo ResolveSerbiaTimeZone()
-    {
-        try
-        {
-            return TimeZoneInfo.FindSystemTimeZoneById("Europe/Belgrade");
-        }
-        catch (Exception exception) when (
-            exception is TimeZoneNotFoundException or InvalidTimeZoneException)
-        {
-            return TimeZoneInfo.CreateCustomTimeZone(
-                "Europe/Belgrade",
-                TimeSpan.FromHours(1),
-                "Serbia",
-                "Serbia Standard Time");
-        }
+        var localNow = TimeZoneInfo.ConvertTime(now, SerbiaTime.Zone);
+        return SerbiaTime.AtLocal(localNow.Year, localNow.Month, localNow.Day);
     }
 
     private static int LocalRelevance(JobPosting job)
@@ -607,10 +596,11 @@ public sealed class JobSearchService
 
     private static int SourcePriority(JobPosting job) => job.SourceId switch
     {
-        "infostud" => 8,
-        "helloworld" => 7,
-        "joberty" => 6,
-        "linkedin" => 5,
+        "infostud" => 9,
+        "helloworld" => 8,
+        "joberty" => 7,
+        "linkedin" => 6,
+        "startit" => 5,
         "jooble" => 4,
         "wwr" => 3,
         "remoteok" => 2,

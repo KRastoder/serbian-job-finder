@@ -93,6 +93,11 @@ public sealed class RoleTaxonomyTests
     [InlineData("Servisni inženjer u elektrotehnici", "Commissioning Engineer")]
     [InlineData("asistent u medijima", "Assistant Editor")]
     [InlineData("službenik za prijem i pomoć klijentima", "Customer Support Representative")]
+    [InlineData("prodavac", "Prodavac u knjižari")]
+    [InlineData("radnik na pripremi za štampu", "Radnik na pripremi za štampu")]
+    [InlineData("Dizajner nameštaja", "Dizajner nameštaja")]
+    [InlineData("tehnolog za ambalažu i materijale", "Tehnolog za ambalažu i materijale")]
+    [InlineData("content manager", "Content Manager")]
     public void InfostudNonItPositions_AreExcludedFromEveryRole(string position, string title)
     {
         var taxonomy = new JobTaxonomy(Position: position);

@@ -11,10 +11,17 @@ const DAY_OPTIONS = [0, 7, 14, 30, 365];
 const DEFAULT_DAYS = 7;
 const DEFAULT_SORT = "newest";
 const PREFS_VERSION = "2";
-const LOCATION_IDS = ["sve", "beograd", "novi-sad", "nis", "kragujevac", "remote", "inostranstvo"];
+const LOCATION_IDS = [
+  "sve", "beograd", "novi-sad", "nis", "kragujevac", "subotica", "cacak",
+  "kraljevo", "novi-pazar", "pancevo", "zrenjanin", "sabac", "uzice",
+  "remote", "inostranstvo"
+];
 const WORK_IDS = ["sve", "remote", "hybrid", "onsite"];
 const SORT_IDS = ["newest", "local"];
-const RENDER_CHUNK = 60;
+const INITIAL_RENDER = 20;
+const RENDER_CHUNK = 30;
+const MAX_CACHED_QUERIES = 5;
+const FRESHNESS_TICK_MS = 5_000;
 
 const LEVEL_LABELS = {
   intern: "Praksa",
@@ -29,6 +36,14 @@ const LOCATION_LABELS = {
   "novi-sad": "Novi Sad",
   nis: "Niš",
   kragujevac: "Kragujevac",
+  subotica: "Subotica",
+  cacak: "Čačak",
+  kraljevo: "Kraljevo",
+  "novi-pazar": "Novi Pazar",
+  pancevo: "Pančevo",
+  zrenjanin: "Zrenjanin",
+  sabac: "Šabac",
+  uzice: "Užice",
   remote: "Remote",
   inostranstvo: "Inostranstvo"
 };
@@ -80,6 +95,7 @@ const SOURCES = [
   ["infostud", "Infostud"],
   ["joberty", "Joberty"],
   ["linkedin", "LinkedIn"],
+  ["startit", "Startit"],
   ["jooble", "Jooble"],
   ["wwr", "We Work Remotely"],
   ["remoteok", "Remote OK"],
@@ -114,8 +130,8 @@ const state = {
   lastFetchedAt: null,
   lastAttemptAt: 0,
   consecutiveErrors: 0,
-  etag: null,
-  etagKey: null,
+  resultCache: new Map(),
+  renderedSignature: "",
   stream: null,
   streamKey: null,
   streamOpen: false,
@@ -129,6 +145,8 @@ const state = {
   resultCount: 0,
   sheetDirty: false,
   autoTimer: null,
+  nextAutoAt: 0,
+  freshnessTimer: null,
   filterTimer: null,
   toastTimer: null
 };
@@ -310,6 +328,29 @@ function readQuery() {
 
 function queryKey(query) {
   return `${query.role}|${query.location}|${query.work}|${query.sort}|${query.days}|${query.levels.join(",")}`;
+}
+
+function getCachedResult(key) {
+  const entry = state.resultCache.get(key);
+
+  if (!entry) {
+    return null;
+  }
+
+  // Refresh insertion order so the freshest queries stay in the bounded map.
+  state.resultCache.delete(key);
+  state.resultCache.set(key, entry);
+  return entry;
+}
+
+function storeCachedResult(key, entry) {
+  state.resultCache.delete(key);
+  state.resultCache.set(key, entry);
+
+  while (state.resultCache.size > MAX_CACHED_QUERIES) {
+    const oldest = state.resultCache.keys().next().value;
+    state.resultCache.delete(oldest);
+  }
 }
 
 function buildQueryString(query, refresh) {
@@ -646,24 +687,38 @@ function buildDayGroups(jobs) {
   return groups;
 }
 
-function createDayRule(group) {
-  const rule = document.createElement("div");
-  rule.className = "day-rule";
+function updateDayRule(rule, group) {
+  const signature = `${group.label}|${group.count}|${group.today ? "1" : "0"}`;
+
+  if (rule._daySignature === signature) {
+    return;
+  }
+
+  rule._daySignature = signature;
   rule.dataset.day = group.key;
+  rule.classList.toggle("day-rule", true);
+  rule.querySelector(".day-label").textContent = group.label;
+  rule.querySelector(".day-count").textContent = positionsLabel(group.count);
 
   if (group.today) {
     rule.dataset.today = "true";
+  } else {
+    delete rule.dataset.today;
   }
+}
+
+function createDayRule(group) {
+  const rule = document.createElement("div");
+  rule.className = "day-rule";
 
   const label = document.createElement("span");
   label.className = "day-label";
-  label.textContent = group.label;
 
   const count = document.createElement("span");
   count.className = "day-count";
-  count.textContent = positionsLabel(group.count);
 
   rule.append(label, count);
+  updateDayRule(rule, group);
   return rule;
 }
 
@@ -978,22 +1033,43 @@ function renderEmpty(data, query) {
   elements.jobs.replaceChildren(wrapper);
 }
 
-function createJob(job, index, freshIds) {
-  const card = elements.jobTemplate.content.firstElementChild.cloneNode(true);
+function jobFreshState(job, freshIds) {
   // Estimated dates (Joberty) never count as fresh/new. A job is fresh when
   // it arrived since the previous poll or was really posted in the last 24h,
   // so the first load already highlights today's openings.
   const isNewArrival = freshIds.has(job.id) && !job.postedAtEstimated;
   const isRecent = job.isNew === true && !job.postedAtEstimated;
-  const fresh = isNewArrival || isRecent;
+  return { isNewArrival, fresh: isNewArrival || isRecent };
+}
+
+function jobCardSignature(job, freshIds) {
+  const { isNewArrival, fresh } = jobFreshState(job, freshIds);
+  return [
+    job.id,
+    job.title,
+    job.company,
+    job.url,
+    job.location || "",
+    job.workMode || "",
+    job.postedAt || "",
+    job.postedAtEstimated ? "1" : "0",
+    fresh ? "1" : "0",
+    isNewArrival ? "1" : "0",
+    job.seniority || "",
+    (job.tags || []).join("\u001f"),
+    job.sourceId || "",
+    job.sourceLabel || "",
+    job.salary || "",
+    job.validThrough || ""
+  ].join("\u001e");
+}
+
+function populateJobCard(card, job, freshIds) {
+  const { isNewArrival, fresh } = jobFreshState(job, freshIds);
   const level = ALL_LEVELS.includes(job.seniority) ? job.seniority : "medior";
 
   card.dataset.id = job.id;
-  card.style.animationDelay = `${Math.min(index * 14, 180)}ms`;
-
-  if (fresh) {
-    card.classList.add("is-fresh");
-  }
+  card.classList.toggle("is-fresh", fresh);
 
   const avatar = card.querySelector(".job-avatar");
   avatar.textContent = companyInitials(job.company);
@@ -1031,15 +1107,20 @@ function createJob(job, index, freshIds) {
       : `Objavljeno: ${exact}`;
     posted.textContent = `${job.postedAtEstimated ? "≈ " : ""}${formatPosted(job.postedAt)}`;
   } else {
+    posted.removeAttribute("datetime");
+    posted.removeAttribute("title");
     posted.textContent = "Nedavno";
   }
 
+  const newBadge = card.querySelector(".new-badge");
+  newBadge.classList.toggle("is-visible", fresh);
+
   if (fresh) {
-    const newBadge = card.querySelector(".new-badge");
-    newBadge.classList.add("is-visible");
     newBadge.title = isNewArrival
       ? "Dodato od tvoje poslednje provere"
       : "Objavljeno u poslednja 24h";
+  } else {
+    newBadge.removeAttribute("title");
   }
 
   const levelBadge = card.querySelector(".level-badge");
@@ -1050,40 +1131,66 @@ function createJob(job, index, freshIds) {
   const tags = card.querySelector(".job-tags");
 
   if (job.tags?.length) {
-    for (const tag of job.tags.slice(0, 5)) {
-      const tagElement = document.createElement("span");
-      tagElement.className = "job-tag";
-      tagElement.textContent = tag.length > 26 ? `${tag.slice(0, 25)}…` : tag;
-      tags.append(tagElement);
-    }
+    tags.hidden = false;
+    tags.replaceChildren(
+      ...job.tags.slice(0, 5).map((tag) => {
+        const tagElement = document.createElement("span");
+        tagElement.className = "job-tag";
+        tagElement.textContent = tag.length > 26 ? `${tag.slice(0, 25)}…` : tag;
+        return tagElement;
+      })
+    );
   } else {
-    tags.remove();
+    tags.hidden = true;
+    tags.replaceChildren();
   }
 
   const sourceBadge = card.querySelector(".source-badge");
   sourceBadge.dataset.source = job.sourceId;
   sourceBadge.querySelector(".source-badge-label").textContent = job.sourceLabel;
 
+  const salary = card.querySelector(".job-salary");
+
   if (job.salary) {
-    const salary = card.querySelector(".job-salary");
     salary.textContent = job.salary;
     salary.hidden = false;
+  } else {
+    salary.textContent = "";
+    salary.hidden = true;
   }
 
   const deadline = formatDeadline(job.validThrough);
+  const deadlineElement = card.querySelector(".job-deadline");
 
   if (deadline) {
-    const deadlineElement = card.querySelector(".job-deadline");
     deadlineElement.textContent = deadline;
     deadlineElement.title = `Prijave do: ${formatExactDate(job.validThrough)}`;
     deadlineElement.hidden = false;
+  } else {
+    deadlineElement.textContent = "";
+    deadlineElement.removeAttribute("title");
+    deadlineElement.hidden = true;
   }
 
   const apply = card.querySelector(".job-apply");
   apply.href = job.url;
   apply.setAttribute("aria-label", `Otvori oglas: ${job.title} — ${companyName} (otvara se u novom tabu)`);
 
+  card._renderSignature = jobCardSignature(job, freshIds);
+}
+
+function createJob(job, freshIds) {
+  const card = elements.jobTemplate.content.firstElementChild.cloneNode(true);
+  populateJobCard(card, job, freshIds);
   return card;
+}
+
+function updateJobCard(card, job, freshIds) {
+  if (card._renderSignature === jobCardSignature(job, freshIds)) {
+    return;
+  }
+
+  populateJobCard(card, job, freshIds);
 }
 
 function hideLoadMore() {
@@ -1092,6 +1199,7 @@ function hideLoadMore() {
   state.freshIds = new Set();
   state.lastRenderedDay = null;
   state.dayGroups = new Map();
+  state.renderedSignature = "";
   elements.loadMoreWrap.hidden = true;
 }
 
@@ -1119,7 +1227,7 @@ function renderJobSequence(jobs, freshIds, append) {
     state.dayGroups = grouped ? buildDayGroups(state.visibleJobs) : new Map();
   }
 
-  jobs.forEach((job, index) => {
+  jobs.forEach((job) => {
     if (grouped) {
       const key = dayKeyFor(job);
 
@@ -1136,7 +1244,7 @@ function renderJobSequence(jobs, freshIds, append) {
       }
     }
 
-    fragment.append(createJob(job, index, freshIds));
+    fragment.append(createJob(job, freshIds));
   });
 
   if (append) {
@@ -1146,12 +1254,130 @@ function renderJobSequence(jobs, freshIds, append) {
   }
 }
 
+function reconcileJobSequence(jobs, freshIds) {
+  // Reuse existing cards and day rules in place so a refresh only touches
+  // nodes that were added, removed or changed instead of rebuilding the list.
+  const grouped = state.lastQuery?.sort === "newest";
+  const container = elements.jobs;
+  const existingCards = new Map();
+  const existingRules = new Map();
+
+  state.dayGroups = grouped ? buildDayGroups(state.visibleJobs) : new Map();
+
+  for (const child of Array.from(container.children)) {
+    if (child.classList.contains("job-card") && child.dataset.id) {
+      existingCards.set(child.dataset.id, child);
+    } else if (child.classList.contains("day-rule") && child.dataset.day) {
+      existingRules.set(child.dataset.day, child);
+    }
+  }
+
+  const desired = [];
+  let lastDay = null;
+
+  jobs.forEach((job) => {
+    if (grouped) {
+      const key = dayKeyFor(job);
+
+      if (key !== lastDay) {
+        const label = dayLabelFor(job);
+        const group = state.dayGroups.get(key) || {
+          key,
+          label,
+          count: jobs.length,
+          today: label === "Danas"
+        };
+        let rule = existingRules.get(key);
+
+        if (rule) {
+          updateDayRule(rule, group);
+          existingRules.delete(key);
+        } else {
+          rule = createDayRule(group);
+        }
+
+        desired.push(rule);
+        lastDay = key;
+      }
+    }
+
+    let card = existingCards.get(job.id);
+
+    if (card) {
+      updateJobCard(card, job, freshIds);
+      existingCards.delete(job.id);
+    } else {
+      card = createJob(job, freshIds);
+    }
+
+    desired.push(card);
+  });
+
+  state.lastRenderedDay = lastDay;
+
+  desired.forEach((node, index) => {
+    const current = container.children[index];
+
+    if (current !== node) {
+      container.insertBefore(node, current || null);
+    }
+  });
+
+  while (container.children.length > desired.length) {
+    container.lastElementChild.remove();
+  }
+}
+
 function appendJobs(jobs, freshIds) {
   renderJobSequence(jobs, freshIds, true);
 }
 
 function renderJobs(jobs, freshIds) {
   renderJobSequence(jobs, freshIds, false);
+}
+
+function reconcileJobs(jobs, freshIds) {
+  reconcileJobSequence(jobs, freshIds);
+}
+
+function jobListSignature(jobs) {
+  let hash = 0x811c9dc5;
+
+  for (const job of jobs) {
+    const value = `${job.id}\u001f`;
+
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193);
+    }
+  }
+
+  return `${jobs.length}:${(hash >>> 0).toString(36)}`;
+}
+
+function pageIsVisible() {
+  return document.visibilityState === "visible";
+}
+
+function startFreshnessTimer() {
+  if (!pageIsVisible() || state.freshnessTimer !== null) {
+    return;
+  }
+
+  state.freshnessTimer = window.setInterval(() => {
+    if (pageIsVisible()) {
+      updateFreshness();
+    }
+  }, FRESHNESS_TICK_MS);
+}
+
+function stopFreshnessTimer() {
+  if (state.freshnessTimer === null) {
+    return;
+  }
+
+  window.clearInterval(state.freshnessTimer);
+  state.freshnessTimer = null;
 }
 
 function updateFreshness() {
@@ -1232,24 +1458,34 @@ function scheduleAuto(delay = refreshIntervalFor()) {
   state.autoTimer = null;
 
   if (!state.hasResults) {
+    state.nextAutoAt = 0;
+    return;
+  }
+
+  state.nextAutoAt = Date.now() + delay;
+
+  // Hidden tabs do not poll. The visibility handler resumes the timer (or
+  // refreshes immediately when the due time passed while the tab was away).
+  if (!pageIsVisible()) {
     return;
   }
 
   state.autoTimer = window.setTimeout(() => {
-    if (document.visibilityState === "visible" && state.lastQuery) {
+    state.autoTimer = null;
+    state.nextAutoAt = 0;
+
+    if (pageIsVisible() && state.lastQuery) {
       // Let the server's stale-while-revalidate logic decide when to rebuild;
       // ordinary polls stay cheap and conditional (ETag/304).
       runSearch(state.lastQuery, {
         silent: true,
         trigger: "auto"
       });
-    } else {
-      scheduleAuto();
     }
   }, delay);
 }
 
-function closeStream() {
+function closeStream({ preservePending = false } = {}) {
   window.clearTimeout(state.streamRetryTimer);
   state.streamRetryTimer = null;
 
@@ -1261,8 +1497,57 @@ function closeStream() {
   state.streamKey = null;
   state.streamOpen = false;
   state.streamAttempts = 0;
-  state.streamRefreshPending = false;
+
+  if (!preservePending) {
+    state.streamRefreshPending = false;
+  }
+
   driveStreamState();
+}
+
+function pausePageActivity() {
+  stopFreshnessTimer();
+  window.clearTimeout(state.autoTimer);
+  state.autoTimer = null;
+  // Keep streamRefreshPending so a snapshot seen around the hide is picked up
+  // as soon as the tab becomes visible again.
+  closeStream({ preservePending: true });
+}
+
+function resumePageActivity() {
+  startFreshnessTimer();
+
+  if (!state.hasResults || !state.lastQuery) {
+    return;
+  }
+
+  updateFreshness();
+
+  if (isLiveQuery(state.lastQuery)) {
+    ensureStream(state.lastQuery);
+  }
+
+  if (state.streamRefreshPending) {
+    if (!state.controller) {
+      state.streamRefreshPending = false;
+      runSearch(state.lastQuery, { silent: true, trigger: "auto" });
+    }
+
+    return;
+  }
+
+  if (state.controller) {
+    return;
+  }
+
+  const interval = refreshIntervalFor(state.lastQuery);
+  const dueAt = state.nextAutoAt || (state.lastAttemptAt + interval);
+
+  if (dueAt <= Date.now()) {
+    runSearch(state.lastQuery, { silent: true, trigger: "auto" });
+  } else {
+    scheduleAuto(dueAt - Date.now());
+  }
 }
 
 function scheduleStreamReconnect(key) {
@@ -1275,6 +1560,10 @@ function scheduleStreamReconnect(key) {
 
   state.streamRetryTimer = window.setTimeout(() => {
     state.streamRetryTimer = null;
+
+    if (!pageIsVisible()) {
+      return;
+    }
 
     if (!state.lastQuery || queryKey(state.lastQuery) !== key) {
       return;
@@ -1362,7 +1651,7 @@ function connectStream(key, query) {
 }
 
 function ensureStream(query) {
-  if (!query || typeof window.EventSource !== "function") {
+  if (!query || typeof window.EventSource !== "function" || !pageIsVisible()) {
     return;
   }
 
@@ -1424,9 +1713,7 @@ function renderResponse(data, context) {
     }
   }
 
-  const signature = data.jobs.map((job) => job.id).join("|");
-  const listChanged = signature !== state.signature || data.jobs.length === 0;
-  const listCleared = elements.jobs.querySelector(".job-card") === null;
+  const signature = jobListSignature(data.jobs);
   const sheetOpen = Boolean(elements.filterSheet?.open);
   // If the reader is deep in the list, hold incoming jobs behind a pill so the
   // feed doesn't jump under their eyes. Only deferral on quiet auto refreshes.
@@ -1475,13 +1762,29 @@ function renderResponse(data, context) {
   renderSourceNote(data.sources);
 
   if (jobCount === 0) {
+    state.signature = signature;
+    state.renderedSignature = "";
     renderEmpty(data, context.query);
     hideLoadMore();
-  } else if (!deferRender && (listChanged || listCleared)) {
+  } else if (!deferRender) {
+    const listCleared = elements.jobs.querySelector(".job-card") === null;
+    const fullReset = queryChanged
+      || listCleared
+      || state.renderedSignature === "";
+    const targetCount = fullReset
+      ? Math.min(INITIAL_RENDER, data.jobs.length)
+      : Math.min(data.jobs.length, Math.max(state.renderedCount, INITIAL_RENDER));
     state.visibleJobs = data.jobs;
     state.freshIds = newIds;
-    state.renderedCount = Math.min(RENDER_CHUNK, data.jobs.length);
-    renderJobs(data.jobs.slice(0, state.renderedCount), newIds);
+    state.renderedCount = targetCount;
+    state.renderedSignature = signature;
+
+    if (fullReset) {
+      renderJobs(data.jobs.slice(0, targetCount), newIds);
+    } else {
+      reconcileJobs(data.jobs.slice(0, targetCount), newIds);
+    }
+
     updateLoadMore();
   }
 
@@ -1524,7 +1827,9 @@ function renderResponse(data, context) {
     state.pendingUpdateToast = true;
   }
 
-  scheduleAfterResponse(data);
+  if (!context.suppressSchedule) {
+    scheduleAfterResponse(data);
+  }
 }
 
 function renderError(message) {
@@ -1588,6 +1893,10 @@ async function runSearch(query, options = {}) {
   const requestId = ++state.activeRequest;
   const started = performance.now();
   const key = queryKey(query);
+  const cachedEntry = !refresh ? getCachedResult(key) : null;
+  const showCached = Boolean(cachedEntry?.data)
+    && (state.queryKey !== key || !state.hasResults);
+  let usedCachedRender = false;
 
   if (trigger !== "auto"
     || (state.pendingPayload && queryKey(state.pendingPayload.context.query) !== key)) {
@@ -1596,6 +1905,7 @@ async function runSearch(query, options = {}) {
 
   window.clearTimeout(state.autoTimer);
   state.autoTimer = null;
+  state.nextAutoAt = 0;
 
   if (state.controller) {
     state.controller.abort();
@@ -1629,7 +1939,7 @@ async function runSearch(query, options = {}) {
     elements.status.textContent = "";
     elements.jobs.setAttribute("aria-busy", "true");
 
-    if (skeletons) {
+    if (skeletons && !showCached) {
       renderSkeletons();
       renderSourcesLoading();
     }
@@ -1637,6 +1947,20 @@ async function runSearch(query, options = {}) {
     elements.freshness.textContent = trigger === "filter"
       ? "Primenjujem filtere…"
       : "Proveravam nove pozicije…";
+  }
+
+  if (showCached) {
+    // Revisiting a query shows its last result immediately while the
+    // conditional request (ETag) revalidates it in the background.
+    usedCachedRender = true;
+    renderResponse(cachedEntry.data, {
+      elapsed: 0,
+      query,
+      trigger,
+      silent: true,
+      suppressSchedule: true,
+      fromCache: true
+    });
   }
 
   syncBusyUi();
@@ -1651,10 +1975,10 @@ async function runSearch(query, options = {}) {
     const headers = { Accept: "application/json" };
     // Conditional polling: when nothing changed the server answers 304 and we
     // keep the cards already on screen instead of downloading the same JSON.
-    const canRevalidate = !refresh && state.etag !== null && state.etagKey === key;
+    const canRevalidate = !refresh && Boolean(cachedEntry?.etag);
 
     if (canRevalidate) {
-      headers["If-None-Match"] = state.etag;
+      headers["If-None-Match"] = cachedEntry.etag;
     }
 
     const response = await fetch(
@@ -1673,6 +1997,10 @@ async function runSearch(query, options = {}) {
 
       state.consecutiveErrors = 0;
       state.freshnessError = false;
+
+      if (cachedEntry) {
+        cachedEntry.etag = response.headers.get("ETag") || cachedEntry.etag;
+      }
 
       if (state.hasResults && !state.refreshing) {
         updateFreshness();
@@ -1710,8 +2038,10 @@ async function runSearch(query, options = {}) {
     }
 
     state.consecutiveErrors = 0;
-    state.etag = response.headers.get("ETag");
-    state.etagKey = state.etag ? key : null;
+    storeCachedResult(key, {
+      data,
+      etag: response.headers.get("ETag")
+    });
 
     renderResponse(data, {
       elapsed: (performance.now() - started) / 1000,
@@ -1758,7 +2088,7 @@ async function runSearch(query, options = {}) {
       elements.freshness.textContent = "Provera uživo nije uspela — pokušavam ponovo";
       showToast(`Provera uživo nije uspela. Pokušavam ponovo za ${retryDelayLabel(query)}.`, "error");
       scheduleAuto();
-    } else if (trigger === "update" && state.hasResults) {
+    } else if ((trigger === "update" || usedCachedRender) && state.hasResults) {
       state.pendingUpdateToast = false;
       state.freshnessError = true;
       elements.freshness.textContent = "Osvežavanje nije uspelo — prikazujem prethodne rezultate";
@@ -1784,7 +2114,7 @@ async function runSearch(query, options = {}) {
 
       // An SSE event landed while this request was in flight. Fetch once more
       // shortly so the newest snapshot is picked up without a tight loop.
-      if (state.streamRefreshPending) {
+      if (state.streamRefreshPending && pageIsVisible()) {
         state.streamRefreshPending = false;
         scheduleAuto(500);
       }
@@ -2008,27 +2338,10 @@ elements.themeToggle.addEventListener("click", () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible"
-    || !state.hasResults
-    || !state.lastQuery) {
-    return;
-  }
-
-  if (isLiveQuery(state.lastQuery)) {
-    ensureStream(state.lastQuery);
-  }
-
-  if (state.streamRefreshPending) {
-    state.streamRefreshPending = false;
-    runSearch(state.lastQuery, { silent: true, trigger: "auto" });
-    return;
-  }
-
-  if (!state.controller && Date.now() - state.lastAttemptAt > refreshIntervalFor(state.lastQuery)) {
-    runSearch(state.lastQuery, {
-      silent: true,
-      trigger: "auto"
-    });
+  if (pageIsVisible()) {
+    resumePageActivity();
+  } else {
+    pausePageActivity();
   }
 });
 
@@ -2057,7 +2370,7 @@ if (window.matchMedia) {
   }
 }
 
-window.setInterval(updateFreshness, 1_000);
+startFreshnessTimer();
 
 driveTheme();
 elements.dateline.textContent = formatDateline();

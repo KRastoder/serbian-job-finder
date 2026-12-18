@@ -39,6 +39,7 @@ public static class RoleTaxonomy
         ("System Engineer", ["devops"]),
         ("Linux System Administrator", ["devops"]),
         ("IT Manager", ["product"]),
+        ("projekt menadžer", ["product"]),
         ("IT praktikant", []),
         ("Security Expert", ["security"]),
         ("DevOps System Administrator / Engineer", ["devops"]),
@@ -53,6 +54,7 @@ public static class RoleTaxonomy
         ("IT Technical Writer", []),
         ("UX / UI / WEB Designer", ["design"]),
         ("grafički dizajner", ["design"]),
+        ("Game Designer", ["design"]),
         ("IT Specialist", []),
         ("Embedded Software Developer", ["backend"]),
         ("ERP/SAP/ABAP Consultant", []),
@@ -86,7 +88,14 @@ public static class RoleTaxonomy
         "Menadžer prodaje",
         "praktikant u ekonomiji",
         "Servisni inženjer u elektrotehnici",
-        "asistent u medijima");
+        "asistent u medijima",
+        // Infostud's adjacent design category (categories=8) also carries
+        // retail, print-shop, furniture-sales and packaging roles.
+        "prodavac",
+        "radnik na pripremi za štampu",
+        "Dizajner nameštaja",
+        "tehnolog za ambalažu i materijale",
+        "content manager");
 
     private static readonly Dictionary<string, string[]> DomainRoles = BuildMap(
         ("Backend", ["backend"]),
@@ -109,6 +118,7 @@ public static class RoleTaxonomy
         ("Java", ["backend"]),
         ("Python", ["backend"]),
         ("C#", ["backend"]),
+        ("C Sharp", ["backend"]),
         (".NET", ["backend"]),
         ("ASP.NET", ["backend"]),
         ("PHP", ["backend"]),
@@ -191,6 +201,7 @@ public static class RoleTaxonomy
         ("Illustrator", ["design"]),
         ("UX Design", ["design"]),
         ("UI Design", ["design"]),
+        ("UI", ["design"]),
         ("UX Dizajn", ["design"]),
         ("Wireframing", ["design"]),
         ("Prototyping", ["design"]),

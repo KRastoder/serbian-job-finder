@@ -9,9 +9,10 @@ using SerbianJobFinder.Roles;
 namespace SerbianJobFinder.Services;
 
 /// <summary>
-/// Reads the public IT category on Infostud. Its Next.js payload already
+/// Reads Infostud's IT and design categories. Its Next.js payload already
 /// contains the posted date, salary, tags and work mode, so no detail requests
-/// are needed.
+/// are needed. The design category is filtered through the shared taxonomy
+/// because it also carries non-IT creative and retail roles.
 /// </summary>
 public sealed partial class InfostudSource : IJobSource, IFreshJobSource
 {
@@ -20,12 +21,10 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
     public string Label => "Infostud";
 
     private const string BaseUrl = "https://poslovi.infostud.com";
-    private const string SearchUrl =
-        BaseUrl + "/oglasi-za-posao?categories=5&vreme_postavljanja=365&sort=online_view_date&page=";
-    private const string FreshSearchUrl =
-        BaseUrl + "/oglasi-za-posao?categories=5&vreme_postavljanja=7&sort=online_view_date&page=";
     private const int PageSize = 30;
     private const int MaxPages = 5;
+    private const string ItCategory = "5";
+    private static readonly string[] CategoryIds = [ItCategory, "8"];
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan FreshCacheTtl = TimeSpan.FromSeconds(60);
     private static readonly SemaphoreSlim Gate = new(3);
@@ -94,20 +93,20 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
 
     private async Task<List<InfostudJob>> GetFreshJobsAsync(CancellationToken cancellationToken)
     {
-        const string cacheKey = "infostud:fresh:jobs:v1";
+        const string cacheKey = "infostud:fresh:jobs:v2";
 
         if (_cache.TryGetValue(cacheKey, out List<InfostudJob>? cached) && cached is not null)
         {
             return cached;
         }
 
-        var page = await LoadPageAsync(1, required: true, cancellationToken, FreshSearchUrl);
-        var jobs = page.Jobs
-            .GroupBy(job => job.Url, StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.First())
-            .ToList();
+        var pages = await Task.WhenAll(
+            CategoryIds.Select(category =>
+                LoadCategoryAsync(category, fresh: true, required: category == ItCategory, cancellationToken)));
 
-        if (page.Loaded)
+        var jobs = Dedupe(pages.SelectMany(page => page.Jobs).ToList());
+
+        if (pages.All(page => page.Loaded))
         {
             _cache.Set(cacheKey, jobs, FreshCacheTtl);
         }
@@ -117,14 +116,44 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
 
     private async Task<List<InfostudJob>> GetAllJobsAsync(CancellationToken cancellationToken)
     {
-        const string cacheKey = "infostud:jobs:v1";
+        const string cacheKey = "infostud:jobs:v2";
 
         if (_cache.TryGetValue(cacheKey, out List<InfostudJob>? cached) && cached is not null)
         {
             return cached;
         }
 
-        var first = await LoadPageAsync(1, required: true, cancellationToken);
+        var pages = await Task.WhenAll(
+            CategoryIds.Select(category =>
+                LoadCategoryAsync(category, fresh: false, required: category == ItCategory, cancellationToken)));
+
+        var jobs = Dedupe(pages.SelectMany(page => page.Jobs).ToList());
+
+        // Only cache a clean pass; a partial failure should not stick around.
+        if (pages.All(page => page.Loaded))
+        {
+            _cache.Set(cacheKey, jobs, CacheTtl);
+        }
+
+        return jobs;
+    }
+
+    private async Task<InfostudPage> LoadCategoryAsync(
+        string category,
+        bool fresh,
+        bool required,
+        CancellationToken cancellationToken)
+    {
+        var searchUrl = SearchUrlFor(category, fresh);
+        var first = await LoadPageAsync(category, searchUrl, 1, required, cancellationToken);
+
+        if (!first.Loaded || first.Total <= PageSize)
+        {
+            return first with { Jobs = Dedupe(first.Jobs) };
+        }
+
+        // Paginate when a lane exceeds one page, including the fresh window, so
+        // newly posted listings are never hidden behind page one.
         var pageCount = Math.Clamp(
             (int)Math.Ceiling(first.Total / (double)PageSize),
             1,
@@ -140,29 +169,34 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
         {
             rest = await Task.WhenAll(
                 Enumerable.Range(2, pageCount - 1)
-                    .Select(page => LoadPageAsync(page, required: false, cancellationToken)));
+                    .Select(page => LoadPageAsync(category, searchUrl, page, required: false, cancellationToken)));
         }
 
-        var jobs = first.Jobs
+        var jobs = Dedupe(first.Jobs
             .Concat(rest.SelectMany(page => page.Jobs))
+            .ToList());
+
+        return new InfostudPage(jobs, first.Total, rest.All(page => page.Loaded));
+    }
+
+    private static List<InfostudJob> Dedupe(IReadOnlyList<InfostudJob> jobs) =>
+        jobs
             .GroupBy(job => job.Url, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
             .ToList();
 
-        // Only cache a clean pass; a partial failure should not stick around.
-        if (rest.All(page => page.Loaded))
-        {
-            _cache.Set(cacheKey, jobs, CacheTtl);
-        }
-
-        return jobs;
+    internal static string SearchUrlFor(string category, bool fresh)
+    {
+        var window = fresh ? "7" : "365";
+        return $"{BaseUrl}/oglasi-za-posao?categories={category}&vreme_postavljanja={window}&sort=online_view_date&page=";
     }
 
     private async Task<InfostudPage> LoadPageAsync(
+        string category,
+        string searchUrl,
         int page,
         bool required,
-        CancellationToken cancellationToken,
-        string? searchUrl = null)
+        CancellationToken cancellationToken)
     {
         await Gate.WaitAsync(cancellationToken);
 
@@ -173,7 +207,7 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
 
             var client = _httpClientFactory.CreateClient("jobs");
             using var response = await client.GetAsync(
-                (searchUrl ?? SearchUrl) + page.ToString(CultureInfo.InvariantCulture),
+                searchUrl + page.ToString(CultureInfo.InvariantCulture),
                 HttpCompletionOption.ResponseHeadersRead,
                 timeout.Token);
 
@@ -252,7 +286,7 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "Infostud page {Page} failed", page);
+            _logger.LogWarning(exception, "Infostud category {Category} page {Page} failed", category, page);
 
             if (required)
             {
@@ -387,41 +421,48 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
             && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
     }
 
-    private static DateTimeOffset? ParseDate(string? value, bool endOfDay)
+    internal static DateTimeOffset? ParseDate(string? value, bool endOfDay)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return null;
         }
 
+        var trimmed = value.Trim();
+
         if (DateTime.TryParseExact(
-                value.Trim(),
+                trimmed,
                 "dd.MM.yyyy",
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
                 out var date))
         {
-            // Serbian boards publish local dates; use a CET offset so a posting
-            // from today does not look like yesterday in a 24-hour filter.
-            var local = new DateTimeOffset(
-                date.Year,
-                date.Month,
-                date.Day,
-                endOfDay ? 23 : 0,
-                endOfDay ? 59 : 0,
-                0,
-                TimeSpan.FromHours(1));
-
-            return local;
+            try
+            {
+                return SerbiaTime.AtLocal(date.Year, date.Month, date.Day, endOfDay);
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return null;
+            }
         }
 
-        return DateTimeOffset.TryParse(
-            value,
-            CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out var parsed)
-            ? parsed
-            : null;
+        // Offset-aware values stay absolute; offset-less values are Serbia
+        // local time (CET/CEST), matching the board's published wall clock.
+        var parsed = SerbiaTime.ParseLocalOrOffset(trimmed);
+
+        if (parsed is null)
+        {
+            return null;
+        }
+
+        if (endOfDay && trimmed.Length <= 10)
+        {
+            var local = TimeZoneInfo.ConvertTime(parsed.Value, SerbiaTime.Zone);
+            return SerbiaTime.AtLocal(local.Year, local.Month, local.Day, endOfDay: true);
+        }
+
+        return parsed;
     }
 
     private static string? GetString(JsonElement element, string property)

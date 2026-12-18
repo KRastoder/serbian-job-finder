@@ -52,6 +52,7 @@ builder.Services.AddSingleton<IJobSource, HelloWorldSource>();
 builder.Services.AddSingleton<IJobSource, InfostudSource>();
 builder.Services.AddSingleton<IJobSource, JobertySource>();
 builder.Services.AddSingleton<IJobSource, LinkedInSource>();
+builder.Services.AddSingleton<IJobSource, StartitPosloviSource>();
 builder.Services.AddSingleton<IJobSource, JoobleSource>();
 builder.Services.AddSingleton<IJobSource, WeWorkRemotelySource>();
 builder.Services.AddSingleton<IJobSource, RemoteOkSource>();

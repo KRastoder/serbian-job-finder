@@ -115,6 +115,9 @@ public sealed class RoleCatalogTests
         Assert.Contains("menadzment", all.HelloWorldCategories);
         Assert.DoesNotContain("it-menadzment", all.HelloWorldCategories);
         Assert.DoesNotContain("product-management", all.HelloWorldCategories);
+        Assert.DoesNotContain("css", all.HelloWorldCategories);
+        Assert.DoesNotContain("dotnet", all.HelloWorldCategories);
+        Assert.DoesNotContain("kubernetes", all.HelloWorldCategories);
     }
 
     [Theory]

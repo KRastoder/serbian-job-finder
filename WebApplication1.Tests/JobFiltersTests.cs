@@ -58,6 +58,47 @@ public sealed class JobFiltersTests
     }
 
     [Theory]
+    [InlineData("Subotica", "subotica")]
+    [InlineData("Суботица", "subotica")]
+    [InlineData("Čačak", "cacak")]
+    [InlineData("Cacak, Serbia", "cacak")]
+    [InlineData("Чачак", "cacak")]
+    [InlineData("Kraljevo", "kraljevo")]
+    [InlineData("Краљево", "kraljevo")]
+    [InlineData("Novi Pazar", "novi-pazar")]
+    [InlineData("Нови Пазар", "novi-pazar")]
+    [InlineData("Pančevo", "pancevo")]
+    [InlineData("Pancevo", "pancevo")]
+    [InlineData("Панчево", "pancevo")]
+    [InlineData("Zrenjanin", "zrenjanin")]
+    [InlineData("Зрењанин", "zrenjanin")]
+    [InlineData("Šabac", "sabac")]
+    [InlineData("Sabac, Serbia", "sabac")]
+    [InlineData("Шабац", "sabac")]
+    [InlineData("Užice", "uzice")]
+    [InlineData("Uzice", "uzice")]
+    [InlineData("Ужице", "uzice")]
+    public void Location_ExtendedSerbianCitiesMatch(string location, string locationId)
+    {
+        Assert.True(JobLocationCatalog.Matches(Job(location), locationId));
+        Assert.False(JobLocationCatalog.Matches(Job("Beograd"), locationId));
+    }
+
+    [Fact]
+    public void Location_CatalogExposesAllCityOptions()
+    {
+        Assert.Equal(15, JobLocationCatalog.Options.Count);
+        Assert.Equal(
+            [
+                "sve", "beograd", "novi-sad", "nis", "kragujevac", "subotica",
+                "cacak", "kraljevo", "novi-pazar", "pancevo", "zrenjanin",
+                "sabac", "uzice", "remote", "inostranstvo"
+            ],
+            JobLocationCatalog.Options.Select(option => option.Id));
+        Assert.False(JobLocationCatalog.Matches(Job("Novi Sad"), "novi-pazar"));
+    }
+
+    [Theory]
     [InlineData(null, "Remote")]
     [InlineData("Remote", null)]
     [InlineData("Rad od kuće", null)]
@@ -92,6 +133,9 @@ public sealed class JobFiltersTests
     [InlineData("Belgrade", "Serbia")]
     [InlineData("Niš", "Srbija")]
     [InlineData("Novi Sad, Vojvodina, Serbia", "Serbia")]
+    [InlineData("Kraljevo", "Serbia")]
+    [InlineData("Нови Пазар", "Serbia")]
+    [InlineData("Панчево", "Serbia")]
     [InlineData("Rad od kuće", "Remote")]
     [InlineData("Remote", "Remote")]
     [InlineData(null, "Remote")]

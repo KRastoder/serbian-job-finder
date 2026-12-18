@@ -409,6 +409,95 @@ public sealed class JobSearchServiceTests
     }
 
     [Fact]
+    public async Task SearchAsync_Dedupe_PrefersRealDateThenNewerDateThenPriorityThenRicherMetadata()
+    {
+        var time = new ManualTimeProvider(Now);
+        var wwr = Source(
+            "wwr",
+            "We Work Remotely",
+            Job("wwr:acme-real", "Backend Engineer", "Acme LLC", "wwr",
+                postedAt: Now.AddHours(-8), location: "Worldwide", workMode: "Remote"));
+        var joberty = Source(
+            "joberty",
+            "Joberty",
+            Job("joberty:acme-estimated", "Backend Engineer", "Acme d.o.o.", "joberty",
+                postedAt: Now.AddHours(-1), location: "Beograd", estimated: true));
+        var infostud = Source(
+            "infostud",
+            "Infostud",
+            Job("infostud:beta-older", "Frontend Engineer", "Beta", "infostud",
+                postedAt: Now.AddHours(-4)),
+            Job("infostud:delta-priority", "Data Engineer", "Delta", "infostud",
+                postedAt: Now.AddHours(-2)));
+        var startit = Source(
+            "startit",
+            "Startit",
+            Job("startit:beta-newer", "Frontend Engineer", "Beta", "startit",
+                postedAt: Now.AddHours(-2)),
+            Job("startit:gamma", "QA Engineer", "Gamma", "startit",
+                postedAt: Now.AddHours(-2)),
+            Job("startit:delta-priority-other", "Data Engineer", "Delta", "startit",
+                postedAt: Now.AddHours(-2))
+                with
+                {
+                    Salary = "neto 2.000 EUR / mesec",
+                    Tags = ["SQL", "Python"],
+                    Location = "Beograd",
+                    WorkMode = "Remote",
+                    TechVerified = true
+                },
+            Job("startit:epsilon-plain", "Platform Engineer", "Epsilon", "startit",
+                postedAt: Now.AddHours(-2), location: null)
+                with { Tags = ["Linux"] },
+            Job("startit:epsilon-rich", "Platform Engineer", "Epsilon", "startit",
+                postedAt: Now.AddHours(-2))
+                with
+                {
+                    Salary = "neto 2.500 EUR / mesec",
+                    Tags = ["Linux", "Go"],
+                    Location = "Beograd",
+                    WorkMode = "Hybrid",
+                    TechVerified = true
+                });
+        var jooble = Source(
+            "jooble",
+            "Jooble",
+            Job("jooble:gamma", "QA Engineer", "Gamma", "jooble",
+                postedAt: Now.AddHours(-2)));
+        var service = CreateService(
+            time,
+            new MemoryCache(new MemoryCacheOptions()),
+            wwr,
+            joberty,
+            infostud,
+            startit,
+            jooble);
+
+        var result = await service.SearchAsync(
+            AllRole, null, null, null, 30, forceRefresh: false, newestFirst: true, CancellationToken.None);
+        var ids = result.Jobs.Select(job => job.Id).ToHashSet();
+
+        // Real date beats estimated date (even an older, lower-priority one).
+        Assert.Contains("wwr:acme-real", ids);
+        Assert.DoesNotContain("joberty:acme-estimated", ids);
+        // Newer real date beats higher source priority.
+        Assert.Contains("startit:beta-newer", ids);
+        Assert.DoesNotContain("infostud:beta-older", ids);
+        // At the same date, source priority beats richer metadata.
+        Assert.Contains("infostud:delta-priority", ids);
+        Assert.DoesNotContain("startit:delta-priority-other", ids);
+        // Source priority applies across boards too.
+        Assert.Contains("startit:gamma", ids);
+        Assert.DoesNotContain("jooble:gamma", ids);
+        // Within the same priority, the richer record supplies the metadata.
+        Assert.Contains("startit:epsilon-rich", ids);
+        Assert.DoesNotContain("startit:epsilon-plain", ids);
+        Assert.Equal(
+            "neto 2.500 EUR / mesec",
+            result.Jobs.Single(job => job.Id == "startit:epsilon-rich").Salary);
+    }
+
+    [Fact]
     public async Task SearchAsync_NewestFirst_OrdersRealRecentJobsFirstAndEstimatedLast()
     {
         var time = new ManualTimeProvider(Now);
@@ -607,6 +696,7 @@ public sealed class JobSearchServiceTests
             "helloworld" => "HelloWorld",
             "joberty" => "Joberty",
             "linkedin" => "LinkedIn",
+            "startit" => "Startit",
             "wwr" => "We Work Remotely",
             "jooble" => "Jooble",
             "remoteok" => "Remote OK",

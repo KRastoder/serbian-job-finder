@@ -122,7 +122,7 @@ public static class RoleCatalog
                 "frontend", "front end", "react", "angular", "vue", "javascript", "typescript",
                 "next.js", "web programer", "web developer"
             ],
-            ["programiranje", "javascript", "typescript", "css"],
+            ["programiranje", "javascript", "typescript"],
             "frontend developer"),
 
         new(
@@ -133,7 +133,7 @@ public static class RoleCatalog
                 "golang", "php", "ruby", "rust", "scala", "elixir", "kotlin", "django", "spring",
                 "server side", "server strana", "serverska strana", "baza podataka", "baze podataka"
             ],
-            ["programiranje", "java", "python", "dotnet"],
+            ["programiranje", "java", "python"],
             "backend developer"),
 
         new(
@@ -156,7 +156,7 @@ public static class RoleCatalog
                 "sistem administrator", "sistemski administrator", "sistemski inzenjer",
                 "infrastruktura", "oblak", "mrezni administrator", "mrezni inzenjer"
             ],
-            ["sistemska-administracija", "programiranje", "devops", "kubernetes"],
+            ["sistemska-administracija", "programiranje", "devops"],
             "devops engineer"),
 
         new(

@@ -36,6 +36,11 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
         "manager"
     ];
 
+    // The 24h lane asks once for every newest Serbian posting instead of
+    // repeating five keyword searches that are much more likely to be
+    // rate-limited. Role matching still happens locally after parsing.
+    private const string FreshQuery = "";
+
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
     // The 24h lane asks LinkedIn for one day sorted by date, so it can refresh
     // much more often while staying within the guest endpoint's rate limits.
@@ -127,12 +132,13 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
                 return cached;
             }
 
+            var queries = fresh ? [FreshQuery] : Queries;
             var jobs = new List<LinkedInJob>();
             var loaded = 0;
 
-            for (var index = 0; index < Queries.Length; index += 1)
+            for (var index = 0; index < queries.Length; index += 1)
             {
-                var result = await LoadQueryAsync(Queries[index], fresh, cancellationToken);
+                var result = await LoadQueryAsync(queries[index], fresh, cancellationToken);
 
                 if (result.Loaded)
                 {
@@ -140,7 +146,7 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
                     jobs.AddRange(result.Jobs);
                 }
 
-                if (index < Queries.Length - 1)
+                if (index < queries.Length - 1)
                 {
                     // Space the guest searches out; LinkedIn rate-limits bursts.
                     await Task.Delay(900, cancellationToken);
@@ -153,7 +159,7 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
                 throw new InvalidOperationException("LinkedIn returned no guest job cards.");
             }
 
-            var cutoff = DateTimeOffset.UtcNow.AddDays(-32);
+            var cutoff = DateTimeOffset.UtcNow.AddDays(fresh ? -2 : -32);
 
             var combined = jobs
                 .Where(job => job.PostedAt >= cutoff)
@@ -162,16 +168,16 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
                 .OrderByDescending(job => job.PostedAt)
                 .ToList();
 
-            var ttl = loaded == Queries.Length
+            var ttl = loaded == queries.Length
                 ? fresh ? FreshCacheTtl : CacheTtl
                 : fresh ? FreshPartialCacheTtl : PartialCacheTtl;
 
-            if (loaded < Queries.Length)
+            if (loaded < queries.Length)
             {
                 _logger.LogInformation(
                     "LinkedIn loaded {Loaded}/{Total} guest queries; caching partial {Lane} results for {Seconds} s",
                     loaded,
-                    Queries.Length,
+                    queries.Length,
                     fresh ? "fresh" : "full",
                     (int)ttl.TotalSeconds);
             }
@@ -195,9 +201,7 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(15));
 
-            var postedWithin = fresh ? "r86400" : "r2592000";
-            var url = $"{SearchUrl}?keywords={Uri.EscapeDataString(query)}"
-                + $"&location=Serbia&f_TPR={postedWithin}&sortBy=DD&start=0";
+            var url = BuildSearchUrl(query, fresh);
 
             var client = _httpClientFactory.CreateClient("jobs");
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -236,6 +240,13 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
             _logger.LogWarning(exception, "LinkedIn query {Query} failed", query);
             return new QueryResult([], false);
         }
+    }
+
+    internal static string BuildSearchUrl(string query, bool fresh)
+    {
+        var postedWithin = fresh ? "r86400" : "r2592000";
+        return $"{SearchUrl}?keywords={Uri.EscapeDataString(query)}"
+            + $"&location=Serbia&f_TPR={postedWithin}&sortBy=DD&start=0";
     }
 
     private static List<LinkedInJob> ParseCards(string html)

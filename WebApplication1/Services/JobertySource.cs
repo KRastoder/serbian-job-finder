@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -28,15 +29,20 @@ public sealed class JobertySource : IJobSource
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IMemoryCache _cache;
     private readonly ILogger<JobertySource> _logger;
+    private readonly TimeProvider _time;
+    private readonly ConcurrentDictionary<int, DateTimeOffset> _firstSeen = new();
+    private readonly ConcurrentDictionary<int, DateTimeOffset> _lastSeen = new();
 
     public JobertySource(
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
-        ILogger<JobertySource> logger)
+        ILogger<JobertySource> logger,
+        TimeProvider? time = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _logger = logger;
+        _time = time ?? TimeProvider.System;
     }
 
     public async Task<SourceFetchResult> FetchAsync(JobRole role, CancellationToken cancellationToken)
@@ -89,13 +95,13 @@ public sealed class JobertySource : IJobSource
 
         response.EnsureSuccessStatusCode();
         var json = await response.Content.ReadAsStringAsync(timeout.Token);
-        var jobs = ParseJobs(json);
+        var jobs = ParseJobs(json, _time.GetUtcNow());
 
         _cache.Set(cacheKey, jobs, CacheTtl);
         return jobs;
     }
 
-    private static List<JobertyJob> ParseJobs(string json)
+    internal List<JobertyJob> ParseJobs(string json, DateTimeOffset now)
     {
         using var document = JsonDocument.Parse(json);
 
@@ -105,7 +111,6 @@ public sealed class JobertySource : IJobSource
             return [];
         }
 
-        var now = DateTimeOffset.UtcNow;
         var oldest = now.AddDays(-365);
         var jobs = new List<JobertyJob>();
 
@@ -141,13 +146,17 @@ public sealed class JobertySource : IJobSource
                 continue;
             }
 
+            // Joberty exposes no posted date, so keep the estimate derived
+            // from the 30-day expiry window. Remember when this listing was
+            // first observed so a shorter window never drifts into the future
+            // or keeps looking freshly posted on every refresh.
+            var firstSeen = _firstSeen.GetOrAdd(id, now);
+            _lastSeen[id] = now;
             var postedAt = expiresAt.Value.AddDays(-ListingDays);
 
-            // A listing that expires sooner than the usual window would
-            // otherwise appear to be posted in the future.
-            if (postedAt > now)
+            if (postedAt > firstSeen)
             {
-                postedAt = now.AddHours(-2);
+                postedAt = firstSeen;
             }
 
             if (postedAt < oldest)
@@ -175,10 +184,33 @@ public sealed class JobertySource : IJobSource
                 technologies));
         }
 
+        PruneFirstSeen(now);
+
         return jobs
             .GroupBy(job => job.Id)
             .Select(group => group.First())
             .ToList();
+    }
+
+    private void PruneFirstSeen(DateTimeOffset now)
+    {
+        if (_firstSeen.Count < 2000)
+        {
+            return;
+        }
+
+        var cutoff = now.AddDays(-400);
+
+        foreach (var entry in _firstSeen)
+        {
+            if (entry.Value < cutoff
+                || !_lastSeen.TryGetValue(entry.Key, out var lastSeen)
+                || lastSeen < cutoff)
+            {
+                _firstSeen.TryRemove(entry.Key, out _);
+                _lastSeen.TryRemove(entry.Key, out _);
+            }
+        }
     }
 
     private static JobTaxonomy BuildTaxonomy(JobertyJob job) =>
@@ -379,7 +411,7 @@ public sealed class JobertySource : IJobSource
             ? string.Empty
             : Regex.Replace(value, @"\s+", " ").Trim();
 
-    private sealed record JobertyJob(
+    internal sealed record JobertyJob(
         int Id,
         string Title,
         string Company,

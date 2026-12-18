@@ -15,6 +15,14 @@ public static class JobLocationCatalog
     public const string NoviSad = "novi-sad";
     public const string Nis = "nis";
     public const string Kragujevac = "kragujevac";
+    public const string Subotica = "subotica";
+    public const string Cacak = "cacak";
+    public const string Kraljevo = "kraljevo";
+    public const string NoviPazar = "novi-pazar";
+    public const string Pancevo = "pancevo";
+    public const string Zrenjanin = "zrenjanin";
+    public const string Sabac = "sabac";
+    public const string Uzice = "uzice";
     public const string Remote = "remote";
     public const string Inostranstvo = "inostranstvo";
 
@@ -25,6 +33,14 @@ public static class JobLocationCatalog
         new(NoviSad, "Novi Sad"),
         new(Nis, "Niš"),
         new(Kragujevac, "Kragujevac"),
+        new(Subotica, "Subotica"),
+        new(Cacak, "Čačak"),
+        new(Kraljevo, "Kraljevo"),
+        new(NoviPazar, "Novi Pazar"),
+        new(Pancevo, "Pančevo"),
+        new(Zrenjanin, "Zrenjanin"),
+        new(Sabac, "Šabac"),
+        new(Uzice, "Užice"),
         new(Remote, "Remote"),
         new(Inostranstvo, "Inostranstvo")
     ];
@@ -33,12 +49,15 @@ public static class JobLocationCatalog
     [
         "serbia", "srbija", "remote", "rad od kuce", "na daljinu", "udaljeno",
         "work from home", "wfh",
-        "beograd", "belgrade", "novi sad", "kragujevac", "subotica", "nis",
-        "cacak", "uzice", "zrenjanin", "pancevo", "sabac", "kraljevo",
+        "beograd", "belgrade", "zemun", "batajnica", "grocka", "mladenovac",
+        "obrenovac", "lazarevac", "surcin", "novi sad", "kragujevac", "subotica",
+        "nis", "cacak", "uzice", "zrenjanin", "pancevo", "sabac", "kraljevo",
         "smederevo", "novi pazar", "indjija", "jagodina", "simanovci",
-        "stara pazova", "vrsac", "sombor", "backa topola", "kikinda",
-        "vranje", "leskovac", "pirot", "zajecar", "bor", "pozarevac",
-        "valjevo", "loznica", "krusevac", "prokuplje"
+        "stara pazova", "vrsac", "sombor", "backa topola", "backa palanka",
+        "kikinda", "vranje", "leskovac", "pirot", "zajecar", "bor", "pozarevac",
+        "valjevo", "loznica", "krusevac", "prokuplje", "temerin", "cuprija",
+        "paracin", "gornji milanovac", "smederevska palanka", "apatin", "ruma",
+        "irig", "petrovac"
     ];
 
     public static FilterOption Resolve(string? id)
@@ -53,10 +72,19 @@ public static class JobLocationCatalog
     {
         return NormalizeId(locationId) switch
         {
-            Beograd => HasPlace(job, "beograd", "belgrade"),
+            Beograd => HasPlace(job, "beograd", "belgrade", "zemun", "batajnica", "grocka",
+                "mladenovac", "obrenovac", "lazarevac", "surcin"),
             NoviSad => HasPlace(job, "novi sad"),
             Nis => HasPlace(job, "nis"),
             Kragujevac => HasPlace(job, "kragujevac"),
+            Subotica => HasPlace(job, "subotica"),
+            Cacak => HasPlace(job, "cacak"),
+            Kraljevo => HasPlace(job, "kraljevo"),
+            NoviPazar => HasPlace(job, "novi pazar"),
+            Pancevo => HasPlace(job, "pancevo"),
+            Zrenjanin => HasPlace(job, "zrenjanin"),
+            Sabac => HasPlace(job, "sabac"),
+            Uzice => HasPlace(job, "uzice"),
             Remote => WorkModeCatalog.IsRemote(job),
             Inostranstvo => IsAbroad(job),
             _ => true
