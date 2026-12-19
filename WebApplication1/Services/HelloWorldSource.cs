@@ -463,6 +463,11 @@ public sealed partial class HelloWorldSource : IJobSource, IFreshJobSource
                 continue;
             }
 
+            if (!SourceHost.IsAllowed(fullUri, "helloworld.rs"))
+            {
+                continue;
+            }
+
             cards.Add(new Card(
                 numericId,
                 title,
@@ -508,7 +513,7 @@ public sealed partial class HelloWorldSource : IJobSource, IFreshJobSource
                 || link.Length == 0
                 || postedAt is null
                 || !Uri.TryCreate(link, UriKind.Absolute, out var uri)
-                || !uri.Host.EndsWith("helloworld.rs", StringComparison.OrdinalIgnoreCase)
+                || !SourceHost.IsAllowed(uri, "helloworld.rs")
                 || !uri.AbsolutePath.Contains("/posao/", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -576,6 +581,8 @@ public sealed partial class HelloWorldSource : IJobSource, IFreshJobSource
     internal static JobDetail? ParseDetail(string html)
     {
         var document = new HtmlParser().ParseDocument(html);
+        var detailLocation = ParseDetailLocation(document);
+        var detailWorkMode = ParseLocation(detailLocation).WorkMode;
 
         foreach (var script in document.QuerySelectorAll("script[type='application/ld+json']"))
         {
@@ -588,11 +595,10 @@ public sealed partial class HelloWorldSource : IJobSource, IFreshJobSource
                 {
                     return detail with
                     {
-                        Location = detail.Location ?? ParseDetailLocation(document),
+                        PostedAt = detail.PostedAt ?? ParseFallbackPostedAt(html),
+                        Location = detail.Location ?? detailLocation,
                         SalaryText = detail.SalaryText ?? FindSalaryText(document),
-                        WorkMode = detail.WorkMode
-                            ?? ParseLocation(ParseDetailLocation(document)).WorkMode,
-                        Company = detail.Company
+                        WorkMode = detail.WorkMode ?? detailWorkMode
                     };
                 }
             }
@@ -602,19 +608,24 @@ public sealed partial class HelloWorldSource : IJobSource, IFreshJobSource
             }
         }
 
-        var fallback = Regex.Match(html, @"""datePosted""\s*:\s*""(?<date>[^""]+)""");
-        var postedAt = fallback.Success ? SerbiaTime.ParseLocalOrOffset(fallback.Groups["date"].Value) : null;
+        var postedAt = ParseFallbackPostedAt(html);
 
         return postedAt is null
             ? null
             : new JobDetail(
                 postedAt,
                 ValidThrough: null,
-                WorkMode: ParseLocation(ParseDetailLocation(document)).WorkMode,
-                Location: ParseDetailLocation(document),
+                WorkMode: detailWorkMode,
+                Location: detailLocation,
                 SalaryText: FindSalaryText(document),
                 Salary: null,
                 Company: null);
+    }
+
+    private static DateTimeOffset? ParseFallbackPostedAt(string html)
+    {
+        var fallback = Regex.Match(html, @"""datePosted""\s*:\s*""(?<date>[^""]+)""");
+        return fallback.Success ? SerbiaTime.ParseLocalOrOffset(fallback.Groups["date"].Value) : null;
     }
 
     private static string? ParseDetailLocation(IDocument document)

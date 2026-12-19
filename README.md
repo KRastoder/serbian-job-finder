@@ -38,17 +38,17 @@ dotnet test serbian-job-finder.slnx
 | **Server-Side Filtering** | Separate full (365-day) and live (`Danas` / 24h) snapshots cached per role; level, date, location, and work-mode filters are applied server-side from the cached snapshot |
 | **Trustworthy Data** | Expired postings hidden, normalized dedupe across legal suffixes with real-date/newer-date/source-priority/richer-metadata winner selection, estimated Joberty dates clamped to first-seen and shown as `≈` (never „Novo”), normalized Serbian salaries (`neto 1.200–1.500 EUR / mesec`), Serbian wall-clock dates normalized through `Europe/Belgrade` |
 | **Remote Eligibility** | Worldwide / Europe / EMEA remote roles are kept; country-locked and EU-only / EU-work-authorization roles are filtered out |
-| **Health Endpoint** | `GET /api/health` reports per-source status, counts, and failure history from memory |
+| **Health Endpoint** | `GET /api/health` reports per-source status, counts, and failure history from memory; unknown `/api/*` routes return a JSON 404 instead of the SPA shell |
 
 ### „Redakcija” UI Notes
-- **Masthead & dateline:** `posao.` with a red period that pulses while the live SSE stream is open; the results top line shows `Beograd · četvrtak, 17. decembar 2026.` and a `Srbija + remote · IT oglasi` edition tag.
+- **Masthead & dateline:** `posao.` with a red period that pulses while the live SSE stream is open; the results top line shows `Beograd · subota, 19. decembar 2026.` and a `Srbija + remote · IT oglasi` edition tag.
 - **Source ledger:** compact source chips with per-source counts and status (`isklj.` for disabled, error accent on failure) sit between rules above the listings.
 - **Listings:** ruled rows with serif monograms, source/location overline, serif job title with an underline sweep on hover, quiet `#` skill tags, salary/deadline meta, and a stamp-style `Otvori oglas ↗` action. `NOVO` stamps mark fresh arrivals; results render 20 cards first and then add 30 per **Prikaži još** click, with incremental card/day-rule updates on refresh and `content-visibility: auto` off-screen skipping.
-- **Cached queries & visibility:** switching back to a recent query (up to 5 keys) paints its last result immediately while revalidating with that query’s ETag; a 304 keeps the displayed cards, and a failed cached revalidation keeps the previous results with an error toast. When the tab becomes hidden, polling timers, the 5s freshness tick and the SSE connection pause; becoming visible resumes them (reconnecting SSE or refreshing immediately if the next poll was due).
+- **Cached queries & visibility:** switching back to a recent query (up to 5 keys) paints its last result immediately while revalidating with that query’s ETag; a 304 keeps the displayed cards and re-arms that query’s polling or live stream, and a failed cached revalidation keeps the previous results with an error toast. When the tab becomes hidden, polling timers, the 5s freshness tick and the SSE connection pause; becoming visible resumes them (reconnecting SSE or refreshing immediately if the next poll was due). An unparseable or missing `fetchedAt` shows `Vreme osvežavanja nije poznato` instead of a false relative time; browsers without `AbortSignal.timeout`/`any` still get the same 25s timeout through a linked `AbortController`.
 - **Live lanes:** the rail `Osveži pretragu` and header `Osveži` controls fetch immediately; filter changes trigger a debounced search and return to the top of the results. In the live `Danas` lane the status square and brand period turn red; polling-only views show the red square without animation.
 - **Deferred arrivals:** on quiet auto-refreshes only, if there are new jobs, the filter sheet is closed, and the reader is scrolled past ~520px, the new payload waits behind the fixed pill. Header counts and freshness still update; clicking the pill renders the pending jobs with fresh-row washes and scrolls to the results heading. Manual refresh or filter changes render immediately.
-- **Mobile (`≤ 900px`):** the rail collapses into a sticky desk bar (brand, `Filteri` with active-filter count, theme toggle). The shared form nodes move into a native `<dialog>` bottom sheet, with `Prikaži N pozicija/pozicije/pozicija` reflecting live counts; closing returns the same form nodes to the rail so listeners and preferences survive. At `≤ 600px` the desk bar is 56px, day rules stick below it, and source chips scroll horizontally.
-- **Accessibility:** semantic landmarks, focus-visible rings, `role="status"` live regions, modal dialog focus handling, 40–46px touch targets on mobile, and a global `prefers-reduced-motion` rule.
+- **Mobile (`≤ 900px`):** the rail collapses into a sticky desk bar (brand, `Filteri` with active-filter count, theme toggle). The shared form nodes move into a native `<dialog>` bottom sheet, with `Prikaži N pozicija/pozicije/pozicija` reflecting live counts and switching to `Primenjujem filtere…` while a filter search is running; opening the sheet moves focus to the first filter control, and closing returns the same form nodes to the rail so listeners and preferences survive. At `≤ 600px` the desk bar is 56px, day rules stick below it, and source chips scroll horizontally.
+- **Accessibility:** skip link to the listings, semantic landmarks, focus-visible rings, `role="status"` live regions, modal dialog focus handling, 40–46px touch targets on mobile, and a global `prefers-reduced-motion` rule.
 
 ---
 
@@ -79,7 +79,7 @@ The live lane asks only for recent listings: Infostud uses `vreme_postavljanja=7
 
 The full lane also reads Infostud's adjacent design category (`categories=8`), filtered through the shared taxonomy because it also carries non-IT creative and retail roles; category 8 is optional, so a design-page failure still returns IT results without caching a partial pass. HelloWorld paginates category pages (up to 3 pages per category and at most 4 extra listing requests) only while fewer than its 24-detail budget of relevant cards has been collected, and its fresh lane merges RSS dates into listing cards. LinkedIn's full lane keeps its five spaced role queries (`developer`, `engineer`, `data`, `designer`, `manager`) and 15-minute cache.
 
-The HTTP layer is equally lazy: `/api/jobs` returns a weak `ETag` built from the query signature, snapshot timestamp, response flags, and per-job `Novo` flags; a matching `If-None-Match` gets `304 Not Modified` with no body. Brotli/Gzip compression shrinks full responses. The live lane also subscribes to `/api/jobs/stream` (Server-Sent Events): the server publishes only `{ fetchedAt }` when a snapshot finishes, and the browser fetches only then. If the stream drops, adaptive polling resumes with jitter and exponential backoff (15s live / 60s otherwise, up to 120s).
+The HTTP layer is equally lazy: `/api/jobs` returns a weak `ETag` built from the query signature, snapshot timestamp, response flags, and per-job `Novo` flags; a matching `If-None-Match` gets `304 Not Modified` with no body. Matching uses RFC weak comparison, so the exact `W/"…"` tag, a bare `"…"` tag, any comma-separated list containing it, or `*` all revalidate. Brotli/Gzip compression shrinks full responses. Static assets carry explicit `Cache-Control`: `index.html` is `no-cache`, self-hosted `.woff2` fonts are immutable for a year, and unhashed CSS/JS/favicon keep a 5-minute window. Unknown `/api/*` routes return JSON `404 {"error":"Nepoznata API ruta."}` with `no-store` instead of the SPA shell. The live lane also subscribes to `/api/jobs/stream` (Server-Sent Events): the server publishes only `{ fetchedAt }` when a snapshot finishes, and the browser fetches only then. A `PeriodicTimer` drives the 10s keep-alive pings without allocating a new delay task per loop. If the stream drops, adaptive polling resumes with jitter and exponential backoff (15s live / 60s otherwise, up to 120s; reconnect delays grow 5s → 10s → 20s → 40s and cap at 60s).
 
 ### Request Flow
 1. **Client** → `GET /api/jobs?role=backend&location=beograd&work=hybrid&levels=senior&days=7`
@@ -125,7 +125,8 @@ WebApplication1/
 │   ├── IJobSource.cs             # Source contract: Id, Label, FetchAsync + optional IFreshJobSource
 │   ├── JobSearchService.cs       # Parallel fetch, snapshot rules, cache, SWR refresh, last-good fallback, cooldown, health
 │   ├── JobSnapshotHub.cs         # In-memory SSE fan-out per role and lane
-│   ├── JobResponseETag.cs        # Weak ETag for conditional /api/jobs polling
+│   ├── JobResponseETag.cs        # Weak ETag + RFC weak If-None-Match matching
+│   ├── SourceHost.cs             # HTTP(S) host allow-list for links parsed from source pages
 │   ├── JobDedupe.cs              # Cross-board dedupe key + legal-suffix stripping
 │   ├── JobRules.cs               # Pure active/expired and „Novo” rules
 │   ├── CacheWarmup.cs            # Keeps `all` hot and refreshes recently used roles every 4 min
@@ -146,7 +147,7 @@ WebApplication1/
     └── js/
         ├── theme.js              # Pre-paint theme bootstrap (external so CSP allows no inline scripts)
         └── app.js                # Search, filters, day groups, pending-arrivals pill, filter sheet, SSE + polling, ETag
-WebApplication1.Tests/            # xUnit tests for pure logic, source parsers + JobSearchService (460 tests)
+WebApplication1.Tests/            # xUnit tests for pure logic, source parsers + JobSearchService (497 tests)
 serbian-job-finder.slnx           # Solution including app + tests
 ```
 
@@ -162,8 +163,9 @@ serbian-job-finder.slnx           # Solution including app + tests
 | `GET /api/jobs?role=frontend&refresh=true` | Trigger a background refresh; returns the cached snapshot immediately with `refreshing: true` (waits only if no snapshot exists yet) |
 | `GET /api/jobs/stream?role=all&days=0` | Server-Sent Events for the live lane: sends `event: snapshot` with `{ fetchedAt }` when a rebuild finishes, plus `: ping` keep-alives every 10s |
 | `GET /api/health` | In-memory source health (no-store) |
+| `GET /api/*` (unknown) | `404 {"error":"Nepoznata API ruta."}` JSON with `no-store` (never the SPA shell) |
 
-`/api/jobs` responses carry a weak `ETag`; send it back as `If-None-Match` to get `304 Not Modified` when the snapshot and query have not changed.
+`/api/jobs` responses carry a weak `ETag`; send it back as `If-None-Match` (exact tag, bare strong form, comma-separated list, or `*`) to get `304 Not Modified` when the snapshot and query have not changed. Weak comparison ignores the `W/` prefix, so proxies that normalize validators do not force a full re-download.
 
 **`/api/jobs` params:**
 
@@ -194,7 +196,8 @@ serbian-job-finder.slnx           # Solution including app + tests
 5. Add color variables in `css/app.css` for both `:root` and `[data-theme="dark"]` (`--src-newsource`), plus `.source-chip[...]` and `.source-badge[...]` dot rules.
 6. Add the source to the `SOURCES` array in `js/app.js` (used for loading chips; results render all sources returned by the API).
 7. Optionally add a link in the footer in `index.html`.
-8. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
+8. Validate links parsed from HTML with `SourceHost.IsAllowed(uri, "example.rs")` so a malformed or injected card can only send visitors to the board’s own HTTP(S) hosts.
+9. Do not add scrapers on speculation — verify the board live first and keep the source count intentional.
 
 ---
 
@@ -212,7 +215,7 @@ Without a key, Jooble shows as `isklj.` in the UI, `enabled: false` in `/api/hea
 
 ## Tests
 
-`WebApplication1.Tests` is an xUnit project (`net10.0`, 460 tests) covering the pure logic - `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `RoleTaxonomy`, `SeniorityClassifier`, `SalaryFormatter`, `JobRules` (expiry and 24h „Novo” rules), `SerbiaTime` - plus source parsers (`JobicySource`, `HelloWorldSource` pagination/RSS/salary/detail, `InfostudSource` category/pagination/timezone behavior, `LinkedInSource` fresh query, `JobertySource` first-seen clamping and estimated dates, `StartitPosloviSource` listings/WordPress dates/deadlines), `JobResponseETag`, `JobSnapshotHub`, and `JobSearchService` behavior with fake `IJobSource`s and a manual `TimeProvider`: snapshot quality rules, dedupe priority, local-first and newest-first ordering, the live `Danas` / 24h lane vs. the full snapshot, Serbian calendar-day cutoff, response-time `isNew` recomputation, server-side filters and source counts, fresh-cache hits, stale-while-revalidate single-flight refresh, last-good fallback on source failure, failure cooldown, active-role tracking, per-lane snapshot timestamps, health states (starting/ok/degraded/disabled), and `RefreshNowAsync`.
+`WebApplication1.Tests` is an xUnit project (`net10.0`, 497 tests) covering the pure logic - `SerbianText`, `JobDedupe`, `RemoteLocation`, location/work-mode filters, `RoleCatalog` + `TechRelevance` (Latin and Cyrillic), `RoleTaxonomy`, `SeniorityClassifier`, `SalaryFormatter`, `JobRules` (expiry and 24h „Novo” rules), `SerbiaTime` - plus source parsers (`JobicySource`, `HelloWorldSource` pagination/RSS/salary/detail + inline date fallback and source-host allow-list, `InfostudSource` category/pagination/timezone behavior + source-host allow-list, `LinkedInSource` fresh query + link host allow-list, `JobertySource` first-seen clamping and estimated dates, `StartitPosloviSource` listings/WordPress dates/deadlines), `SourceHost`, `JobResponseETag` (weak comparison, lists, wildcard), `JobSnapshotHub`, and `JobSearchService` behavior with fake `IJobSource`s and a manual `TimeProvider`: snapshot quality rules, dedupe priority, local-first and newest-first ordering, the live `Danas` / 24h lane vs. the full snapshot, Serbian calendar-day cutoff, response-time `isNew` recomputation, server-side filters and source counts, fresh-cache hits, stale-while-revalidate single-flight refresh, last-good fallback on source failure, failure cooldown, active-role tracking, per-lane snapshot timestamps, health states (starting/ok/degraded/disabled), and `RefreshNowAsync`.
 
 ```bash
 dotnet test serbian-job-finder.slnx

@@ -97,10 +97,15 @@ app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = context =>
     {
+        // The shell must revalidate on every deploy; fonts are content-stable
+        // and get a year; CSS/JS keep a short window because names are not hashed.
         context.Context.Response.Headers.CacheControl =
-            context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase)
-                ? "no-cache"
-                : "public, max-age=300";
+            Path.GetExtension(context.File.Name).ToLowerInvariant() switch
+            {
+                ".html" => "no-cache",
+                ".woff2" => "public, max-age=31536000, immutable",
+                _ => "public, max-age=300"
+            };
     }
 });
 
@@ -167,10 +172,7 @@ app.MapGet("/api/jobs", async (
 
     var ifNoneMatch = http.Request.Headers.IfNoneMatch.ToString();
 
-    if (!string.IsNullOrWhiteSpace(ifNoneMatch)
-        && ifNoneMatch
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Any(tag => tag.Equals(etag, StringComparison.Ordinal)))
+    if (JobResponseETag.MatchesIfNoneMatch(ifNoneMatch, etag))
     {
         return Results.StatusCode(StatusCodes.Status304NotModified);
     }
@@ -224,15 +226,17 @@ app.MapGet("/api/jobs/stream", async (
 
         search.EnsureSnapshot(resolved, fresh);
 
+        using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(10));
         Task<bool>? waitToRead = null;
+        Task<bool>? heartbeatTick = null;
 
         while (!cancellationToken.IsCancellationRequested)
         {
             waitToRead ??= subscription.Reader
                 .WaitToReadAsync(cancellationToken)
                 .AsTask();
-            var tick = Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
-            var completed = await Task.WhenAny(waitToRead, tick);
+            heartbeatTick ??= heartbeat.WaitForNextTickAsync(cancellationToken).AsTask();
+            var completed = await Task.WhenAny(waitToRead, heartbeatTick);
 
             if (completed == waitToRead)
             {
@@ -255,7 +259,14 @@ app.MapGet("/api/jobs/stream", async (
                 continue;
             }
 
-            // The timer keeps the connection alive through proxies and also
+            if (!await heartbeatTick)
+            {
+                break;
+            }
+
+            heartbeatTick = null;
+
+            // The heartbeat keeps the connection alive through proxies and also
             // moves the subscribed lane forward even when the browser is idle.
             search.EnsureSnapshot(resolved, fresh);
             await http.Response.WriteAsync(": ping\n\n", cancellationToken);
@@ -273,6 +284,12 @@ app.MapGet("/api/health", (JobSearchService search, HttpContext http) =>
     http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
     http.Response.Headers.Pragma = "no-cache";
     return Results.Ok(search.GetHealth());
+});
+
+app.MapFallback("/api/{**path}", (HttpContext http) =>
+{
+    http.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    return Results.NotFound(new { error = "Nepoznata API ruta." });
 });
 
 app.MapFallbackToFile("index.html");

@@ -168,6 +168,92 @@ public sealed class HelloWorldSourceTests
     }
 
     [Fact]
+    public void ParseCards_SkipsForeignAndLookalikeHosts()
+    {
+        var html = """
+            <section>
+              <div class="relative rounded-lg overflow-hidden">
+                <h3><a class="__ga4_job_title" data-job-id="1" href="https://evilhelloworld.rs/posao/Evil/Acme/1">Evil Job</a></h3>
+                <h4>Acme</h4>
+              </div>
+              <div class="relative rounded-lg overflow-hidden">
+                <h3><a class="__ga4_job_title" data-job-id="2" href="https://helloworld.rs.evil.example/posao/Evil/Acme/2">Evil Job 2</a></h3>
+                <h4>Acme</h4>
+              </div>
+              <div class="relative rounded-lg overflow-hidden">
+                <h3><a class="__ga4_job_title" data-job-id="3" href="https://helloworld.rs/posao/Good/Acme/3">Good Job</a></h3>
+                <h4>Acme</h4>
+              </div>
+            </section>
+            """;
+
+        var card = Assert.Single(HelloWorldSource.ParseCards(html));
+
+        Assert.Equal(3, card.NumericId);
+        Assert.Equal("https://helloworld.rs/posao/Good/Acme/3", card.Url);
+    }
+
+    [Fact]
+    public void ParseRss_RejectsLookalikeHosts()
+    {
+        var xml = """
+            <rss><channel>
+              <item>
+                <title>Evil</title>
+                <link>https://evilhelloworld.rs/posao/Evil/Acme/1</link>
+                <description>Acme - </description>
+                <pubDate>Fri, 18 Dec 2026 00:00:00 +0100</pubDate>
+              </item>
+              <item>
+                <title>Evil 2</title>
+                <link>https://helloworld.rs.evil.example/posao/Evil/Acme/2</link>
+                <description>Acme - </description>
+                <pubDate>Fri, 18 Dec 2026 00:00:00 +0100</pubDate>
+              </item>
+              <item>
+                <title>Good</title>
+                <link>https://helloworld.rs/posao/Good/Acme/3</link>
+                <description>Acme - </description>
+                <pubDate>Fri, 18 Dec 2026 00:00:00 +0100</pubDate>
+              </item>
+            </channel></rss>
+            """;
+
+        var card = Assert.Single(HelloWorldSource.ParseRss(xml));
+
+        Assert.Equal(3, card.NumericId);
+    }
+
+    [Fact]
+    public void ParseDetail_FallsBackToInlinePostedDateWhenJsonLdOmitsIt()
+    {
+        var html = """
+            <html>
+              <head>
+                <script type="application/ld+json">
+                {
+                  "@type": "JobPosting",
+                  "hiringOrganization": { "name": "Acme" }
+                }
+                </script>
+                <script>window.__STATE__ = {"datePosted":"2026-12-18"};</script>
+              </head>
+              <body>
+                <div><i class="las la-map-marker"></i><span>Novi Sad | Hibrid</span></div>
+              </body>
+            </html>
+            """;
+
+        var detail = HelloWorldSource.ParseDetail(html);
+
+        Assert.NotNull(detail);
+        Assert.Equal(new DateTimeOffset(2026, 12, 17, 23, 0, 0, TimeSpan.Zero), detail.PostedAt);
+        Assert.Equal("Acme", detail.Company);
+        Assert.Equal("Novi Sad | Hibrid", detail.Location);
+        Assert.Equal("Hybrid", detail.WorkMode);
+    }
+
+    [Fact]
     public void ParseDetail_ReadsJsonLdSalaryInCentsAndSerbiaLocalDates()
     {
         var detail = HelloWorldSource.ParseDetail(DetailHtml);

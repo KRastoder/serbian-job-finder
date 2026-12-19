@@ -25,6 +25,22 @@ public sealed class InfostudSourceTests
     }
 
     [Theory]
+    [InlineData("/oglas/123", true, "https://poslovi.infostud.com/oglas/123")]
+    [InlineData("https://poslovi.infostud.com/oglas/123", true, "https://poslovi.infostud.com/oglas/123")]
+    [InlineData("https://www.infostud.com/oglas/123", true, "https://www.infostud.com/oglas/123")]
+    [InlineData("https://evilinfostud.com/oglas/123", false, "")]
+    [InlineData("https://infostud.com.evil.example/oglas/123", false, "")]
+    [InlineData("ftp://poslovi.infostud.com/oglas/123", false, "")]
+    [InlineData("", false, "")]
+    public void TryAbsoluteUrl_RestrictsLinksToInfostudHosts(string input, bool expected, string expectedUrl)
+    {
+        var accepted = InfostudSource.TryAbsoluteUrl(input, out var url);
+
+        Assert.Equal(expected, accepted);
+        Assert.Equal(expectedUrl, url);
+    }
+
+    [Theory]
     [InlineData("09.12.2026", false, "2026-12-08T23:00:00Z")]
     [InlineData("09.12.2026", true, "2026-12-09T22:59:00Z")]
     [InlineData("09.07.2026", false, "2026-07-08T22:00:00Z")]

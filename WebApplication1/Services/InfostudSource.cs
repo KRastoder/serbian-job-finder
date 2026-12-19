@@ -408,17 +408,19 @@ public sealed partial class InfostudSource : IJobSource, IFreshJobSource
         return true;
     }
 
-    private static bool TryAbsoluteUrl(string value, out string absolute)
+    internal static bool TryAbsoluteUrl(string value, out string absolute)
     {
-        absolute = value;
+        absolute = string.Empty;
+        var candidate = value.StartsWith('/') ? BaseUrl + value : value;
 
-        if (value.StartsWith('/'))
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
+            || !SourceHost.IsAllowed(uri, "infostud.com"))
         {
-            absolute = BaseUrl + value;
+            return false;
         }
 
-        return Uri.TryCreate(absolute, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+        absolute = candidate;
+        return true;
     }
 
     internal static DateTimeOffset? ParseDate(string? value, bool endOfDay)

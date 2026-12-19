@@ -27,4 +27,21 @@ public sealed class LinkedInSourceTests
         Assert.Contains("sortBy=DD", url, StringComparison.Ordinal);
         Assert.EndsWith("start=0", url, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("https://www.linkedin.com/jobs/view/123?trk=abc", true, "https://www.linkedin.com/jobs/view/123")]
+    [InlineData("https://linkedin.com/jobs/view/123", true, "https://linkedin.com/jobs/view/123")]
+    [InlineData("https://evil-linkedin.com/jobs/view/123", false, "")]
+    [InlineData("https://notlinkedin.com/jobs/view/123", false, "")]
+    [InlineData("https://linkedin.com.evil.example/jobs/view/123", false, "")]
+    [InlineData("/jobs/view/123", false, "")]
+    [InlineData("ftp://www.linkedin.com/jobs/view/123", false, "")]
+    [InlineData("", false, "")]
+    public void TryCleanUrl_RestrictsLinksToLinkedInHosts(string input, bool expected, string expectedUrl)
+    {
+        var accepted = LinkedInSource.TryCleanUrl(input, out var url);
+
+        Assert.Equal(expected, accepted);
+        Assert.Equal(expectedUrl, url);
+    }
 }

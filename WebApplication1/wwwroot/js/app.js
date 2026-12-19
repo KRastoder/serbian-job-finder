@@ -113,7 +113,6 @@ const state = {
   activeRequest: 0,
   lastQuery: null,
   queryKey: null,
-  signature: "",
   jobIds: new Set(),
   visibleJobs: [],
   renderedCount: 0,
@@ -131,7 +130,6 @@ const state = {
   lastAttemptAt: 0,
   consecutiveErrors: 0,
   resultCache: new Map(),
-  renderedSignature: "",
   stream: null,
   streamKey: null,
   streamOpen: false,
@@ -755,7 +753,7 @@ function updateSheetApplyLabel(pending = false) {
     return;
   }
 
-  if (pending) {
+  if (pending || (state.loading && state.requestTrigger === "filter")) {
     elements.filterSheetApply.textContent = "Primenjujem filtere…";
     return;
   }
@@ -1199,7 +1197,6 @@ function hideLoadMore() {
   state.freshIds = new Set();
   state.lastRenderedDay = null;
   state.dayGroups = new Map();
-  state.renderedSignature = "";
   elements.loadMoreWrap.hidden = true;
 }
 
@@ -1340,21 +1337,6 @@ function reconcileJobs(jobs, freshIds) {
   reconcileJobSequence(jobs, freshIds);
 }
 
-function jobListSignature(jobs) {
-  let hash = 0x811c9dc5;
-
-  for (const job of jobs) {
-    const value = `${job.id}\u001f`;
-
-    for (let index = 0; index < value.length; index += 1) {
-      hash ^= value.charCodeAt(index);
-      hash = Math.imul(hash, 0x01000193);
-    }
-  }
-
-  return `${jobs.length}:${(hash >>> 0).toString(36)}`;
-}
-
 function pageIsVisible() {
   return document.visibilityState === "visible";
 }
@@ -1381,14 +1363,20 @@ function stopFreshnessTimer() {
 }
 
 function updateFreshness() {
-  if (!state.lastFetchedAt
-    || state.loading
-    || state.refreshing
-    || state.freshnessError) {
+  if (state.loading || state.refreshing || state.freshnessError) {
     return;
   }
 
-  const seconds = Math.max(0, Math.floor((Date.now() - state.lastFetchedAt.getTime()) / 1000));
+  const fetchedAt = state.lastFetchedAt instanceof Date
+    ? state.lastFetchedAt.getTime()
+    : NaN;
+
+  if (!Number.isFinite(fetchedAt)) {
+    elements.freshness.textContent = "Vreme osvežavanja nije poznato";
+    return;
+  }
+
+  const seconds = Math.max(0, Math.floor((Date.now() - fetchedAt) / 1000));
 
   if (seconds < 5) {
     elements.freshness.textContent = "Upravo osveženo";
@@ -1555,7 +1543,7 @@ function scheduleStreamReconnect(key) {
     return;
   }
 
-  const exponent = Math.min(Math.max(state.streamAttempts - 1, 0), 3);
+  const exponent = Math.min(Math.max(state.streamAttempts - 1, 0), 4);
   const delay = Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_BASE_MS * 2 ** exponent);
 
   state.streamRetryTimer = window.setTimeout(() => {
@@ -1713,7 +1701,6 @@ function renderResponse(data, context) {
     }
   }
 
-  const signature = jobListSignature(data.jobs);
   const sheetOpen = Boolean(elements.filterSheet?.open);
   // If the reader is deep in the list, hold incoming jobs behind a pill so the
   // feed doesn't jump under their eyes. Only deferral on quiet auto refreshes.
@@ -1735,7 +1722,6 @@ function renderResponse(data, context) {
     state.pendingNewIds = new Set(newIds);
   } else {
     state.jobIds = new Set(data.jobs.map((job) => job.id));
-    state.signature = signature;
     clearPendingNew();
   }
 
@@ -1762,22 +1748,17 @@ function renderResponse(data, context) {
   renderSourceNote(data.sources);
 
   if (jobCount === 0) {
-    state.signature = signature;
-    state.renderedSignature = "";
     renderEmpty(data, context.query);
     hideLoadMore();
   } else if (!deferRender) {
     const listCleared = elements.jobs.querySelector(".job-card") === null;
-    const fullReset = queryChanged
-      || listCleared
-      || state.renderedSignature === "";
+    const fullReset = queryChanged || listCleared;
     const targetCount = fullReset
       ? Math.min(INITIAL_RENDER, data.jobs.length)
       : Math.min(data.jobs.length, Math.max(state.renderedCount, INITIAL_RENDER));
     state.visibleJobs = data.jobs;
     state.freshIds = newIds;
     state.renderedCount = targetCount;
-    state.renderedSignature = signature;
 
     if (fullReset) {
       renderJobs(data.jobs.slice(0, targetCount), newIds);
@@ -1837,7 +1818,6 @@ function renderError(message) {
   state.lastError = true;
   state.freshnessError = true;
   state.jobIds = new Set();
-  state.signature = "";
   state.refreshing = false;
   state.resultCount = 0;
   clearPendingNew();
@@ -1878,10 +1858,53 @@ function renderError(message) {
   wrapper.append(icon, heading, text, actions);
   hideLoadMore();
   elements.jobs.replaceChildren(wrapper);
+  updateSheetApplyLabel();
   announce("Pretraga nije uspela. Pokušaj ponovo.");
 }
 
 class UserFacingError extends Error {}
+
+function createRequestSignal(controller) {
+  if (typeof AbortSignal !== "undefined"
+    && typeof AbortSignal.timeout === "function"
+    && typeof AbortSignal.any === "function") {
+    return {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
+      timedOut: () => false,
+      cleanup: () => {}
+    };
+  }
+
+  // Fallback for browsers without AbortSignal.timeout/any: abort a linked
+  // controller at the limit and remember why, so the catch block still sees
+  // the timeout instead of mistaking it for a superseded request.
+  const linked = new AbortController();
+  let timedOut = false;
+  const onAbort = () => linked.abort(controller.signal.reason);
+
+  if (controller.signal.aborted) {
+    onAbort();
+  } else {
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    const reason = typeof DOMException === "function"
+      ? new DOMException("The operation timed out.", "TimeoutError")
+      : Object.assign(new Error("The operation timed out."), { name: "TimeoutError" });
+    linked.abort(reason);
+  }, REQUEST_TIMEOUT_MS);
+
+  return {
+    signal: linked.signal,
+    timedOut: () => timedOut,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      controller.signal.removeEventListener("abort", onAbort);
+    }
+  };
+}
 
 async function runSearch(query, options = {}) {
   const {
@@ -1965,13 +1988,9 @@ async function runSearch(query, options = {}) {
 
   syncBusyUi();
 
+  const request = createRequestSignal(controller);
+
   try {
-    const timeoutSignal = typeof AbortSignal.timeout === "function"
-      ? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-      : null;
-    const signal = timeoutSignal && typeof AbortSignal.any === "function"
-      ? AbortSignal.any([controller.signal, timeoutSignal])
-      : controller.signal;
     const headers = { Accept: "application/json" };
     // Conditional polling: when nothing changed the server answers 304 and we
     // keep the cards already on screen instead of downloading the same JSON.
@@ -1984,7 +2003,7 @@ async function runSearch(query, options = {}) {
     const response = await fetch(
       `/api/jobs?${buildQueryString(query, refresh)}`,
       {
-        signal,
+        signal: request.signal,
         cache: "no-store",
         headers
       }
@@ -2002,12 +2021,20 @@ async function runSearch(query, options = {}) {
         cachedEntry.etag = response.headers.get("ETag") || cachedEntry.etag;
       }
 
-      if (state.hasResults && !state.refreshing) {
-        updateFreshness();
-      }
-
       if (isLiveQuery(query)) {
         ensureStream(query);
+      } else {
+        closeStream();
+      }
+
+      driveStreamState();
+
+      if (!silent) {
+        rememberQuery(query);
+      }
+
+      if (state.hasResults && !state.refreshing) {
+        updateFreshness();
       }
 
       // A manual refresh waiting on a background rebuild still gets its 2s
@@ -2064,7 +2091,7 @@ async function runSearch(query, options = {}) {
       rememberQuery(query);
     }
   } catch (error) {
-    if (error.name === "AbortError") {
+    if (error?.name === "AbortError" && !request.timedOut()) {
       return;
     }
 
@@ -2078,7 +2105,7 @@ async function runSearch(query, options = {}) {
     // Serbian-only UI; only errors we created carry user-facing text.
     const message = error instanceof UserFacingError
       ? error.message
-      : error?.name === "TimeoutError"
+      : error?.name === "TimeoutError" || request.timedOut()
         ? "Pretraga traje predugo. Proveri vezu i pokušaj ponovo."
         : "Nema veze sa serverom. Proveri internet vezu i pokušaj ponovo.";
 
@@ -2100,6 +2127,8 @@ async function runSearch(query, options = {}) {
       renderError(message);
     }
   } finally {
+    request.cleanup();
+
     if (requestId === state.activeRequest) {
       state.loading = false;
       state.silentRequest = false;
@@ -2111,6 +2140,8 @@ async function runSearch(query, options = {}) {
       if (state.hasResults && !state.refreshing) {
         updateFreshness();
       }
+
+      updateSheetApplyLabel();
 
       // An SSE event landed while this request was in flight. Fetch once more
       // shortly so the newest snapshot is picked up without a tight loop.
@@ -2191,6 +2222,7 @@ function openFilterSheet() {
   elements.filterToggle.setAttribute("aria-expanded", "true");
   updateSheetApplyLabel();
   elements.filterSheet.showModal();
+  elements.role.focus({ preventScroll: true });
 }
 
 function closeFilterSheet() {

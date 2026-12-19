@@ -55,4 +55,41 @@ public static class JobResponseETag
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(builder.ToString()));
         return $"W/\"{Convert.ToHexString(hash)[..16].ToLowerInvariant()}\"";
     }
+
+    /// <summary>
+    /// Evaluates If-None-Match with RFC 9110 weak comparison: opaque tags match
+    /// byte-for-byte regardless of whether either side carries the W/ prefix.
+    /// Accepting either form avoids needless full responses when a client or
+    /// proxy normalizes the validator. A lone "*" matches any tag.
+    /// </summary>
+    public static bool MatchesIfNoneMatch(string? header, string etag)
+    {
+        if (string.IsNullOrWhiteSpace(header)
+            || string.IsNullOrWhiteSpace(etag))
+        {
+            return false;
+        }
+
+        var target = StripWeakPrefix(etag.Trim());
+
+        foreach (var raw in header.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (raw == "*")
+            {
+                return true;
+            }
+
+            var candidate = StripWeakPrefix(raw);
+
+            if (candidate.Length > 0 && candidate.Equals(target, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string StripWeakPrefix(string value) =>
+        value.StartsWith("W/", StringComparison.Ordinal) ? value[2..] : value;
 }

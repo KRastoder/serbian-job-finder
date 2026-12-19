@@ -110,6 +110,10 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
         var cacheKey = fresh ? "linkedin:fresh:jobs:v1" : "linkedin:jobs:v1";
         const string cooldownKey = "linkedin:cooldown:v1";
 
+        bool InCooldown() =>
+            _cache.TryGetValue(cooldownKey, out DateTimeOffset retryAt)
+            && retryAt > DateTimeOffset.UtcNow;
+
         if (_cache.TryGetValue(cacheKey, out List<LinkedInJob>? cached) && cached is not null)
         {
             return cached;
@@ -117,8 +121,7 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
 
         // When LinkedIn blocks the guest endpoint, stop asking for every role.
         // A short cooldown avoids turning one rate limit into dozens of calls.
-        if (_cache.TryGetValue(cooldownKey, out DateTimeOffset retryAt)
-            && retryAt > DateTimeOffset.UtcNow)
+        if (InCooldown())
         {
             throw new InvalidOperationException("LinkedIn is in a rate-limit cooldown.");
         }
@@ -130,6 +133,13 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
             if (_cache.TryGetValue(cacheKey, out cached) && cached is not null)
             {
                 return cached;
+            }
+
+            // A waiter that passed the pre-check above must not start a fresh
+            // round of queries after another caller triggered the cooldown.
+            if (InCooldown())
+            {
+                throw new InvalidOperationException("LinkedIn is in a rate-limit cooldown.");
             }
 
             var queries = fresh ? [FreshQuery] : Queries;
@@ -339,14 +349,13 @@ public sealed class LinkedInSource : IJobSource, IFreshJobSource
     private static string? WorkMode(string location) =>
         WorkModeCatalog.DetectFromText(location);
 
-    private static bool TryCleanUrl(string? value, out string url)
+    internal static bool TryCleanUrl(string? value, out string url)
     {
         url = string.Empty;
 
         if (string.IsNullOrWhiteSpace(value)
             || !Uri.TryCreate(value, UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
-            || !uri.Host.EndsWith("linkedin.com", StringComparison.OrdinalIgnoreCase))
+            || !SourceHost.IsAllowed(uri, "linkedin.com"))
         {
             return false;
         }

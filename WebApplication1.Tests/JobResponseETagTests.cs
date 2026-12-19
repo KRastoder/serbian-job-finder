@@ -64,6 +64,22 @@ public sealed class JobResponseETagTests
         Assert.Equal(20, etag.Length);
     }
 
+    [Theory]
+    [InlineData("*", true)]
+    [InlineData("W/\"abc\"", true)]
+    [InlineData("\"abc\"", true)]
+    [InlineData("W/\"other\", W/\"abc\"", true)]
+    [InlineData("W/\"other\"", false)]
+    [InlineData("\"ab\"", false)]
+    [InlineData("abc", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void MatchesIfNoneMatch_UsesWeakComparisonAndWildcard(string? header, bool expected)
+    {
+        Assert.Equal(expected, JobResponseETag.MatchesIfNoneMatch(header, "W/\"abc\""));
+        Assert.False(JobResponseETag.MatchesIfNoneMatch(header, ""));
+    }
+
     private static string Create(JobSearchResponse response) =>
         JobResponseETag.Create(response, 7, newestFirst: true, null, "sve", "sve");
 
